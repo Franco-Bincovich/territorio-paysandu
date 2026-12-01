@@ -10,6 +10,7 @@ import {
 } from "react";
 import { DESCRIPTION_MIN_LENGTH, DESCRIPTION_MAX_LENGTH, MAX_CONTACT_ENTRIES, personalAddressFields, personalLocalities, retiredAddressFields, normalizeAddressPlace, personalAddressErrors } from "@backend/domain";
 import { relationshipOptions } from "../../../shared/consultation-relationship";
+import { digitsOnly } from "../../../shared/search-input";
 import { useRequestScope } from "./use-request-scope";
 import { OptionalDomicileSection } from "./optional-domicile-section";
 import { isAbort } from "./request-scope";
@@ -67,6 +68,7 @@ export function ConsultationForm({
   const [relationship, setRelationship] = useState(historicalRelationship ? "" : initial?.person.relationship ?? "");
   const [relationshipOtherDetail, setRelationshipOtherDetail] = useState(initial?.person.relationshipOtherDetail ?? "");
   const [documentType, setDocumentType] = useState(initial?.person.documentType ?? "CI");
+  const [documentValue, setDocumentValue] = useState(initial?.person.document ?? "");
   const [phoneTypes, setPhoneTypes] = useState<string[]>(
     initial?.person.phones.length
       ? initial.person.phones.map((_, index) => initial.person.phoneTypes?.[index] ?? "")
@@ -218,6 +220,7 @@ export function ConsultationForm({
               {...attrs("name")}
               name="name"
               defaultValue={initial?.person.name}
+              onChange={event => { event.currentTarget.value = event.currentTarget.value.replace(/[^\p{L}\p{M} .'’-]/gu, ""); }}
               required
               maxLength={200}
             />
@@ -267,7 +270,11 @@ export function ConsultationForm({
               {...attrs("documentType")}
               name="documentType"
               value={documentType}
-              onChange={(event) => setDocumentType(event.target.value as typeof documentType)}
+              onChange={(event) => {
+                const type = event.target.value as typeof documentType;
+                setDocumentType(type);
+                if (type !== "Otros") setDocumentValue(digitsOnly(documentValue));
+              }}
             >
               <option value="CI">Cédula de identidad</option>
               <option value="RUT">RUT</option>
@@ -278,9 +285,14 @@ export function ConsultationForm({
             <input
               {...attrs("document")}
               name="document"
-              defaultValue={initial?.person.document}
+              value={documentValue}
+              onChange={event => {
+                const field = event.currentTarget;
+                if (documentType !== "Otros") field.value = digitsOnly(field.value);
+                setDocumentValue(field.value);
+              }}
               required
-              maxLength={30}
+              maxLength={documentType === "Otros" ? 30 : undefined}
               inputMode={documentType === "Otros" ? "text" : "numeric"}
             />
           </Field>
@@ -323,7 +335,9 @@ export function ConsultationForm({
               <option value="">Seleccioná la localidad</option>
               {personalLocalities.map(l=><option key={l.value} value={l.value}>{l.label}</option>)}
             </select>:key==='DEPARTAMENTO'?<input {...attrs('address-'+key)} value="Paysandú" readOnly aria-readonly="true"/>:
-              <input {...attrs('address-'+key)} name={'address-'+key} maxLength={max} defaultValue={initial?.address?.[key]??''}/>}
+              <input {...attrs('address-'+key)} name={'address-'+key} maxLength={max} defaultValue={initial?.address?.[key]??''}
+                inputMode={key==='CODIGO_POSTAL'?'numeric':undefined}
+                onChange={key==='CODIGO_POSTAL'?event=>{event.currentTarget.value=digitsOnly(event.currentTarget.value);}:undefined}/>}
             {fieldErrors['address-'+key]&&<span className="field-error" id={idPrefix+'-address-'+key+'-error'}>{fieldErrors['address-'+key]}</span>}
           </div>)}
           </div>
@@ -463,11 +477,11 @@ function ContactFields({
                   errors[key] ? `${idPrefix}-${key}-error` : undefined
                 }
                 maxLength={kind === "email" ? 254 : phoneMaxLength}
-                onChange={(e) =>
-                  setValues(
-                    values.map((v, i) => (i === index ? e.target.value : v)),
-                  )
-                }
+                onChange={event => {
+                  const field = event.currentTarget;
+                  if (kind === "phone") field.value = field.value.replace(/[^\d+ ()-]/g, "");
+                  setValues(values.map((value, currentIndex) => currentIndex === index ? field.value : value));
+                }}
               />
             </Field>
             {kind === "phone" && (

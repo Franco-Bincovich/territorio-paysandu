@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import mariadb, { type PoolConfig, type PoolConnection } from "mariadb";
 import { HttpError } from "../security";
+import { captureRequestError } from "../observability";
 import { productionMariaEnabled } from '../mariadb/provider';
 
 const blocked = () => new HttpError(503, "INSTITUTIONAL_UNAVAILABLE", "La fuente institucional no está disponible. Revisá la conexión de solo lectura.");
@@ -63,6 +64,7 @@ export const institutionalRead: InstitutionalRead = async run => {
   } catch (error) {
     if (c) { try { await c.rollback(); } catch { c.destroy(); } }
     if (error instanceof HttpError && [400, 404, 409, 422].includes(error.status)) throw error;
+    captureRequestError(error);
     throw blocked();
   } finally { if (c) try { await c.release(); } catch { c.destroy(); } }
 };

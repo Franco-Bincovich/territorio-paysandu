@@ -1,3 +1,4 @@
+import { captureRequestError } from '../observability';
 import {usernameKey,emailKey} from '../../../shared/user-profile';
 import { randomUUID } from 'node:crypto';
 import type { Pool,PoolConnection } from 'mariadb';
@@ -45,7 +46,7 @@ export class MariaAdminRepository implements AdminRepository {
   private async connection<T>(run:(c:PoolConnection,expandedAudit:boolean)=>Promise<T>):Promise<T>{
     let c:PoolConnection|undefined;
     try{c=await (this.pool??mariaPool()).getConnection();await c.query("SET time_zone = '+00:00'");return await run(c,await requireAdminSchema(c));}
-    catch(error){if(c&&!(error instanceof HttpError))c.destroy();throw controlled(error);}
+    catch(error){captureRequestError(error);if(c&&!(error instanceof HttpError))c.destroy();throw controlled(error);}
     finally{if(c)try{await c.release();}catch{c.destroy();}}
   }
   async transaction<T>(actor:Principal,targetId:string|null,run:(tx:AdminTransaction)=>Promise<T>):Promise<T>{
@@ -121,6 +122,7 @@ export class MariaAdminRepository implements AdminRepository {
           };
           const result=await run(tx);commitStarted=true;await c.commit();confirmAuditCommit();return result;
         }catch(error){
+          captureRequestError(error);
           discardStagedAudit(commitStarted);
           if(commitStarted){unusable=true;c.destroy();throw new HttpError(503,'ADMIN_COMMIT_UNCERTAIN','No se pudo confirmar el resultado. Actualizá el listado antes de reintentar.');}
           try{await c.rollback();}catch{unusable=true;c.destroy();throw unavailable();}

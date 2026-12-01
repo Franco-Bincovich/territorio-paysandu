@@ -3,14 +3,16 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {ImageMetrics} from './metrics';
 import { HttpError } from '../security';
+import { captureRequestError } from '../observability';
 import { imageError, sftpConfiguration } from './config';
 
 function sanitized(error:unknown):HttpError {
   if(error instanceof HttpError)return error;
   const e=error as {code?:number|string;level?:string};
-  if(e.level==='client-timeout'||e.code==='ETIMEDOUT')return imageError('IMAGE_TIMEOUT');
   if(e.code===2)return imageError('IMAGE_NOT_FOUND',404);
   if(e.code===3)return imageError('IMAGE_ACCESS_DENIED',403);
+  captureRequestError(error);
+  if(e.level==='client-timeout'||e.code==='ETIMEDOUT')return imageError('IMAGE_TIMEOUT');
   if(e.level==='client-authentication')return imageError('IMAGE_AUTHENTICATION');
   return imageError('IMAGE_CONNECTION');
 }

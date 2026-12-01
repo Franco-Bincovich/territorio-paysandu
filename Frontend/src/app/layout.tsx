@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ClientErrorReporter } from "../components/client-error-reporter";
 import "./globals.css";
 import "./prototype-art.css";
 import "./territory-theme.css";
@@ -11,7 +12,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es-UY">
-      <body>{children}</body>
+      <body>{children}<ClientErrorReporter /></body>
     </html>
   );
 }

@@ -1,6 +1,6 @@
 import { checkOrigin, HttpError, jsonBody, required } from "../security";
 import { createMariaAuth, sessionCookie } from "./auth";
-import { routes, routeTemplate, observeRequest } from "../observability";
+import { routes, routeTemplate, observeRequest, captureRequestError } from "../observability";
 import { requestLimits, LimitError, type RequestLimits } from '../request-limits';
 import { ImageAdmissionError } from '../image-admission';
 import { admittedImageResponse } from '../image-response';
@@ -16,6 +16,7 @@ import { auditOperation } from "../audit/operation";
 type MariaAuth = Awaited<ReturnType<typeof createMariaAuth>>;
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 export function authError(error: unknown) {
+  captureRequestError(error);
   const known = error instanceof HttpError;
   return Response.json({ error: { code: known ? error.code : "AUTH_UNAVAILABLE",
     message: known ? error.message : "El acceso no está disponible temporalmente." } },

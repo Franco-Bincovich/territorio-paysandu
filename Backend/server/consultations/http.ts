@@ -14,7 +14,7 @@ export function writesRequested(env:NodeJS.ProcessEnv=process.env) {
 }
 export function createConsultationHttp(repository:ConsultationRepository,reads:ConsultationReads,compatible:()=>Promise<void>,enabled=()=>writesRequested()) {
   return async(request:Request,segments:string[],actor:Actor):Promise<Response|null>=>{
-    if(segments[0]!=='consultations')return null;
+    if(segments[0]!=='consultations'||(segments.length===2&&segments[1]==='localities'))return null;
     authorize(actor,Date.now());
     const query=new URL(request.url).searchParams;
     if(request.method==='GET'&&segments.length===2&&segments[1]!=='capabilities')historyQuery(query);

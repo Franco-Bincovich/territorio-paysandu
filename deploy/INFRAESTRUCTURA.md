@@ -152,6 +152,22 @@ que las DB o imágenes estén disponibles. Revisar los eventos sanitizados del �
 
 ## Detener, reiniciar, actualizar y recuperar
 
+### Diagnóstico de errores
+
+La plataforma muestra un mensaje acorde a la operación. Para investigar un
+reporte, buscá en los registros del contenedor por hora aproximada y ruta.
+Los eventos `http.request.completed` incluyen el identificador de solicitud y el
+código técnico del error. Los errores del navegador llegan como `client.failed`.
+Si incluyen un digest de renderizado, permite encontrar el evento `render.failed`
+del servidor. El registro excluye cuerpos de solicitudes, URLs con parámetros
+y credenciales.
+
+```sh
+docker logs --since 15m --timestamps territorio-paysandu 2>&1 | rg 'INVALID_LOGIN|client.failed|render.failed'
+```
+
+La duración del historial depende de la rotación de logs configurada en el host.
+
 `docker stop --time 30 territorio-paysandu` detiene la aplicación;
 `docker start territorio-paysandu` la inicia con la misma configuración;
 `docker restart --time 30 territorio-paysandu` reinicia sin cambiarla. Confirmar

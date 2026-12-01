@@ -9,7 +9,9 @@ import {
   routeTemplate,
   routes,
   type RequestLogger,
+  captureRequestError,
 } from "./observability";
+import { passwordIssues, passwordPolicyMessage } from "../../shared/password-policy";
 import {
   accountBucket,
   checkOrigin,
@@ -109,7 +111,7 @@ export function createHandler(dependencies: HandlerDependencies) {
       async () => {
         let release=()=>{};
         try {release=await requestLimits().enter(request,segments);return await handleRequest(request, segments, adapters);}
-        catch(error){const r=response({error:{code:error instanceof HttpError?error.code:'SECURITY_UNAVAILABLE',message:error instanceof HttpError?error.message:'El servicio no está disponible temporalmente.'}},error instanceof HttpError?error.status:503);if(error instanceof LimitError)r.headers.set('Retry-After',String(error.retryAfter));return r;}
+        catch(error){captureRequestError(error);const r=response({error:{code:error instanceof HttpError?error.code:'SECURITY_UNAVAILABLE',message:error instanceof HttpError?error.message:'El servicio no está disponible temporalmente.'}},error instanceof HttpError?error.status:503);if(error instanceof LimitError)r.headers.set('Retry-After',String(error.retryAfter));return r;}
         finally{release();}
       },
       logger,
@@ -240,12 +242,8 @@ async function handleRequest(
       if (Object.keys(body).some((key) => key !== "password"))
         throw new HttpError(400, "VALIDATION", "Campo no permitido.");
       const password = required(body.password, 1024);
-      if (password.length < 12)
-        throw new HttpError(
-          400,
-          "PASSWORD_WEAK",
-          "Usá al menos 12 caracteres.",
-        );
+      const [issue] = passwordIssues(password);
+      if (issue) throw new HttpError(400, issue, passwordPolicyMessage(issue));
       const { error } = await client.auth.updateUser({ password });
       if (error)
         throw new HttpError(
@@ -491,6 +489,7 @@ async function handleRequest(
       404,
     );
   } catch (error) {
+    captureRequestError(error);
     if (error instanceof HttpError) {
       const rejected=response(
         { error: { code: error.code, message: error.message } },

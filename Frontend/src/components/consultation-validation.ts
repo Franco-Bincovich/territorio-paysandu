@@ -86,7 +86,7 @@ export function validateConsultationFields(
         ? "Ingresá el identificador del documento, hasta 30 caracteres."
         : draft.documentType === "RUT"
         ? "Ingresá un RUT de 12 dígitos."
-        : "Ingresá una cédula de 7 u 8 dígitos; podés incluir puntos y guion.";
+        : "Ingresá una cédula de 7 u 8 dígitos.";
   if (!accepts({ ...probe, type: draft.type }))
     errors.type = "Elegí un tipo de consulta disponible.";
   if (!accepts({ ...probe, description: draft.description }))

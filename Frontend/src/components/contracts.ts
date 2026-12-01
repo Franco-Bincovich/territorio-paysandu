@@ -2,6 +2,8 @@ import type { InstitutionalParcel, InstitutionalPerson, InstitutionalRef, Survey
 import type { NotificationLotCapabilities } from "@backend/domain/notification-lots";
 import type { Role } from "../../../shared/permissions";
 import type { ModuleAccess } from "../../../shared/module-access";
+import { requestReferencePattern } from "../../../shared/client-errors";
+import { recordClientFailure, reportClientFailure } from "./client-error-reporting";
 export type { PersonCandidate } from "@backend/domain/institutional";
 export type Session = {
   user: { id: string; username: string; role?: Role; provider?: "mariadb" } | null;
@@ -84,14 +86,35 @@ export class RequestError extends Error {
     super(message);
   }
 }
+export async function reportableFetch(url: string, init?: RequestInit): Promise<Response> {
+  try { return await fetch(url, init); }
+  catch (error) {
+    if (init?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+    throw reportClientFailure("network", "No se pudo conectar con la plataforma. Intentá nuevamente.");
+  }
+}
+
+export async function responseError(
+  response: Response,
+  fallback: string,
+  { report = true, signal }: { report?: boolean; signal?: AbortSignal | null } = {},
+) {
+  const data = await response.json().catch(() => null);
+  if (signal?.aborted) throw new DOMException("Request superseded", "AbortError");
+  const message = typeof data?.error === "string" ? data.error :
+    typeof data?.error?.message === "string" ? data.error.message : fallback;
+  const reference = response.headers.get("X-Request-ID");
+  if (report && !(reference && requestReferencePattern.test(reference))) recordClientFailure("invalid-response");
+  return new RequestError(message, response.status, typeof data?.error?.code === "string" ? data.error.code : undefined);
+}
+
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await reportableFetch(url, {
     credentials: "same-origin",
     cache: "no-store",
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
-  const data = await response.json().catch(() => null);
   if (init?.signal?.aborted)
     throw new DOMException("Request superseded", "AbortError");
   if (
@@ -102,13 +125,12 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   )
     window.dispatchEvent(new Event("territory-session-expired"));
   if (!response.ok)
-    throw new RequestError(
-      typeof data?.error === "string"
-        ? data.error
-        : data?.error?.message ||
-            "No se pudo completar la operación. Intentá nuevamente.",
-      response.status,
-      typeof data?.error?.code === "string" ? data.error.code : undefined,
-    );
-  return data as T;
+    throw await responseError(response, "No se pudo completar la operación. Intentá nuevamente.", {
+      report: !(response.status === 401 && url === "/api/session"), signal: init?.signal,
+    });
+  try { return await response.json() as T; }
+  catch {
+    if (init?.signal?.aborted) throw new DOMException("Request superseded", "AbortError");
+    throw reportClientFailure("invalid-response", "La plataforma devolvió una respuesta incompleta. Intentá nuevamente.");
+  }
 }

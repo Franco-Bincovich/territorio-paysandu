@@ -1,6 +1,7 @@
 import expected from "./schema-7.2.json";
 import type { Connection, Pool } from "./repository";
 import { HttpError } from "../security";
+import { captureRequestError } from "../observability";
 
 export const consultationRevision = '7.2';
 export const businessTables = ['FB_PERSONAS','FB_CIU_CONSULTAS_WEB','FB_CONTACTOS','FB_CONTACTOS_HISTORIAL','FB_DOMICILIOS','FB_DOMICILIOS_HISTORIAL','FB_VINCULOS_DECLARADOS','FB_CONSULTAS_HISTORIAL','FB_CONSULTAS_IDEMPOTENCIA','FB_MODELO_REVISION'];
@@ -42,6 +43,6 @@ export async function inspectCompatibility(pool:Pool) {
   } finally {await c.release();}
 }
 export async function requireCompatibility(pool:Pool) {
-  try {if((await inspectCompatibility(pool)).compatible)return; } catch { /* fail closed, no SQL/PII in response */ }
+  try {if((await inspectCompatibility(pool)).compatible)return; } catch (error) { captureRequestError(error); }
   throw new HttpError(503,'CONSULTATION_SCHEMA','El modelo de consultas no está verificado. El guardado permanece bloqueado.');
 }

@@ -31,6 +31,7 @@ const origin = "http://127.0.0.1:3115";
 const sharedCredential = `QA-Fictitious-${randomBytes(12).toString("hex")}`;
 const legacyColumns = "EVENT_ID,ACTOR_ID,TARGET_ID,ACTION,RESULT,OCCURRED_AT,REASON,REQUEST_ID,ERROR_CODE,BEFORE_JSON,AFTER_JSON,ACTOR_USERNAME,TARGET_USERNAME";
 const privacyMarker = "QA_SNAPSHOT_PRIVATE";
+const privateProfileName = "Perfil Reservado QA";
 const json = value => typeof value === "string" ? JSON.parse(value) : value;
 const log = (phase, details = {}) => console.log(JSON.stringify({ phase, ...details }));
 const docker = (args, env = process.env) => execFileSync("docker", args, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env }).trim();
@@ -345,7 +346,7 @@ async function exercise(pool, { users, passwordHash, legacyId }) {
 
   const collaborator = users.get("collaborator");
   await check(`admin/users/${collaborator.id}`, { method: "PATCH", cookie: adminCookie, body: {
-    expectedRevision: 1, firstName: "QA_NEW_PROFILE_PRIVATE", lastName: "FICTICIO", email: "qa-new-profile@example.invalid", ci: "22222222",
+    expectedRevision: 1, firstName: privateProfileName, lastName: "FICTICIO", email: "qa-new-profile@example.invalid", ci: "22222222",
   } }, { status: 200, fields: { ADMIN_ACTION: "update", TARGET_ID: collaborator.id } });
   const visible = await pool.query(`SELECT REQUEST_ID,COALESCE(ADMIN_ACTION,ACTION) AS action FROM ${auditTable}
     WHERE ADMIN_VISIBLE=1 ORDER BY OCCURRED_AT DESC,EVENT_ID DESC`);
@@ -413,7 +414,7 @@ async function exercise(pool, { users, passwordHash, legacyId }) {
   const rows = await pool.query(`SELECT * FROM ${auditTable} WHERE MODULE IS NOT NULL`);
   assert.deepEqual(new Set(rows.map(row => row.REQUEST_ID)), new Set([...expectedRequests, requestId]));
   const serialized = JSON.stringify(rows, (_, value) => typeof value === "bigint" ? value.toString() : value);
-  for (const sample of [sharedCredential, nextPassword, "QA_WRONG_CURRENT_PASSWORD", passwordHash, privacyMarker, "QA_NEW_PROFILE_PRIVATE", "qa-new-profile@example.invalid", "22222222",
+  for (const sample of [sharedCredential, nextPassword, "QA_WRONG_CURRENT_PASSWORD", passwordHash, privacyMarker, privateProfileName, "qa-new-profile@example.invalid", "22222222",
     "QA_BAD_CREDENTIAL", "QA_SEARCH_PRIVATE", "QA_PERSON_PRIVATE", "QA_DOC_PRIVATE", "QA_DESCRIPTION_PRIVATE", "QA_ADDRESS_PRIVATE",
     ...[...usersWithSessions.values()].map(value => value.split("=")[1])]) assert.ok(!serialized.includes(sample), "unexpected private data in audit");
   assert.equal((await pool.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA='auxiliares' AND TABLE_NAME='TP_PLATFORM_AUDIT_V1'"))[0].n, 0n);

@@ -4,6 +4,8 @@ import "./platform-modules.css";
 import { AdministrationCards } from "./administration-cards";
 import { ExpedientesView } from "./expedientes-view";
 import { hasCapability } from "../../../shared/permissions";
+import { digitsOnly, municipalCode as parseMunicipalCode, nameSearchInput } from "../../../shared/search-input";
+import { EXISTING_PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordIssues, passwordPolicyMessage } from "../../../shared/password-policy";
 import { defaultModuleAccess, isModule, MODULES, type Module, type ModuleAccess } from "../../../shared/module-access";
 import { CollaboratorMenu } from "./collaborator-menu";
 import { AuditSnapshot } from "./audit-snapshot";
@@ -588,6 +590,7 @@ export function TerritoryApp() {
           {screen === "history" && canAccessConsultations && (
             <HistoryView
               onDetail={openDetail}
+              institutional={session.institutional}
               returnState={
                 restoreHistory === "global" ? globalHistoryReturn.current : null
               }
@@ -696,13 +699,13 @@ export function ErrorBox({ text }: { text: string }) {
 function PasswordField({
   label,
   name,
-  minLength,
+  maxLength,
   autoComplete,
   disabled,
 }: {
   label: string;
   name: string;
-  minLength?: number;
+  maxLength?: number;
   autoComplete: string;
   disabled: boolean;
 }) {
@@ -716,7 +719,7 @@ function PasswordField({
           id={id}
           name={name}
           type={visible ? "text" : "password"}
-          minLength={minLength}
+          maxLength={maxLength}
           required
           autoComplete={autoComplete}
           disabled={disabled}
@@ -777,9 +780,13 @@ function AuthForm({
     const formElement = e.currentTarget;
     const f = new FormData(e.currentTarget);
     setError("");
-    if (changePassword && f.get("password") !== f.get("confirm")) {
-      setError("Las contraseñas no coinciden.");
-      return;
+    if (changePassword) {
+      const issues = passwordIssues(String(f.get("password") ?? ""), String(f.get("confirm") ?? ""),
+        maria ? String(f.get("currentPassword") ?? "") : undefined);
+      if (issues.length) {
+        setError(passwordPolicyMessage(issues[0]));
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -819,12 +826,12 @@ function AuthForm({
       )}
       {changePassword && maria && (
         <PasswordField label="Contraseña actual" name="currentPassword"
-          autoComplete="current-password" disabled={busy || disabled} />
+          autoComplete="current-password" maxLength={EXISTING_PASSWORD_MAX_LENGTH} disabled={busy || disabled} />
       )}
       <PasswordField
         label={changePassword ? "Nueva contraseña" : "Contraseña"}
         name="password"
-        minLength={changePassword ? 12 : undefined}
+        maxLength={changePassword ? undefined : EXISTING_PASSWORD_MAX_LENGTH}
         autoComplete={changePassword ? "new-password" : "current-password"}
         disabled={busy || disabled}
       />
@@ -832,14 +839,13 @@ function AuthForm({
         <PasswordField
           label="Repetir nueva contraseña"
           name="confirm"
-          minLength={12}
           autoComplete="new-password"
           disabled={busy || disabled}
         />
       )}
       {changePassword && (
         <p className="muted">
-          Usá al menos 12 caracteres. No reutilices la contraseña inicial.
+          Usá entre {PASSWORD_MIN_LENGTH} y {PASSWORD_MAX_LENGTH} caracteres. Evitá secuencias y caracteres repetidos.
         </p>
       )}
       {error && <ErrorBox text={error} />}
@@ -861,6 +867,8 @@ function SearchView({ onOpen, institutional, topbarRef }: {
   const [municipalCode, setMunicipalCode] = useState("");
   const [locality, setLocality] = useState("");
   const [parcelNumber, setParcelNumber] = useState("");
+  const [personKind, setPersonKind] = useState("name");
+  const [personValue, setPersonValue] = useState("");
   const [formError, setFormError] = useState<{ method: "parcel" | "person"; text: string } | null>(null);
   const [people, setPeople] = useState<import("./contracts").PersonCandidate[]>([]);
   const [ambiguity, setAmbiguity] = useState(false);
@@ -898,7 +906,7 @@ function SearchView({ onOpen, institutional, topbarRef }: {
     const code = municipalCode.trim();
     const number = parcelNumber.trim();
     if (useMunicipalCode) {
-      if (!/^\d+$/.test(code) || Number(code) < 1 || Number(code) > 2147483647) {
+      if (parseMunicipalCode(code) === null) {
         throw new Error("Ingresá un código municipal entre 1 y 2147483647.");
       }
       return new URLSearchParams({ padCod: code });
@@ -923,7 +931,11 @@ function SearchView({ onOpen, institutional, topbarRef }: {
     let query: URLSearchParams;
     try {
       const q = String(data.get("q") ?? "").trim();
-      if (method === "person" && !q) throw new Error("Ingresá el dato de la persona.");
+      if (method === "person") {
+        if (!q) throw new Error("Ingresá el dato de la persona.");
+        if (personKind === "ci" && !/^\d{7,8}$/.test(q)) throw new Error("Ingresá una cédula de 7 u 8 dígitos.");
+        if (personKind === "rut" && !/^\d{12}$/.test(q)) throw new Error("Ingresá un RUT de 12 dígitos.");
+      }
       query = method === "parcel" ? parcelQuery() : new URLSearchParams({ kind: String(data.get("kind")), q });
     } catch (error) {
       setFormError({ method, text: message(error) });
@@ -1019,7 +1031,7 @@ function SearchView({ onOpen, institutional, topbarRef }: {
             {institutional && <label className="field">
               Código municipal
               <input name="padCod" inputMode="numeric" value={municipalCode}
-                onChange={event => { setMunicipalCode(event.target.value); setFormError(null); }}
+                onChange={event => { setMunicipalCode(digitsOnly(event.target.value)); setFormError(null); }}
                 disabled={useLocality} aria-describedby={formError?.method === "parcel" ? errorId : undefined} />
             </label>}
             <label className="field">
@@ -1037,11 +1049,10 @@ function SearchView({ onOpen, institutional, topbarRef }: {
               <input
                 name="parcel"
                 inputMode="numeric"
-                maxLength={20}
                 placeholder="Número de padrón"
                 value={parcelNumber}
                 disabled={useMunicipalCode}
-                onChange={event => { setParcelNumber(event.target.value); setFormError(null); }}
+                onChange={event => { setParcelNumber(digitsOnly(event.target.value)); setFormError(null); }}
                 aria-describedby={formError?.method === "parcel" ? errorId : undefined}
               />
             </label>
@@ -1061,7 +1072,10 @@ function SearchView({ onOpen, institutional, topbarRef }: {
           <form className="search-grid" onSubmit={event => void search(event, "person")} onChange={() => setFormError(null)} noValidate>
             <label className="field">
               Buscar mediante
-              <select name="kind">
+              <select name="kind" value={personKind} onChange={event => {
+                setPersonKind(event.target.value);
+                setPersonValue("");
+              }}>
                 <option value="name">{institutional ? "Nombre completo" : "Nombre exacto"}</option>
                 <option value="ci">Cédula</option>
                 <option value="rut">RUT</option>
@@ -1072,7 +1086,10 @@ function SearchView({ onOpen, institutional, topbarRef }: {
               <input
                 name="q"
                 required
-                maxLength={200}
+                maxLength={personKind === "name" ? 200 : undefined}
+                inputMode={personKind === "name" ? "text" : "numeric"}
+                value={personValue}
+                onChange={event => setPersonValue((personKind === "name" ? nameSearchInput : digitsOnly)(event.target.value))}
                 placeholder="Ingresá el dato completo"
                 aria-describedby={formError?.method === "person" ? errorId : undefined}
               />
@@ -1097,12 +1114,14 @@ function SearchView({ onOpen, institutional, topbarRef }: {
 export function HistoryView({
   onDetail,
   parcel,
+  institutional = false,
   returnState,
   onRemember,
   onRestored,
 }: {
   onDetail: (id: string) => Promise<void>;
   parcel?: ParcelRef;
+  institutional?: boolean;
   returnState?: HistoryReturnState | null;
   onRemember?: (state: HistoryReturnState) => void;
   onRestored?: () => void;
@@ -1119,6 +1138,18 @@ export function HistoryView({
             ) ?? "")
           : ""),
     );
+  const [locality, setLocality] = useState(() => new URLSearchParams(query).get("locality") ?? "");
+  const [officialLocalities, setOfficialLocalities] = useState<string[] | null>(null);
+  const [localityError, setLocalityError] = useState("");
+  const showLocalityFilter = !parcel;
+  useEffect(() => {
+    if (!showLocalityFilter || !institutional) return;
+    const controller = new AbortController();
+    request<{ localities: string[] }>("/api/consultations/localities", { signal: controller.signal })
+      .then(({ localities }) => { if (!controller.signal.aborted) setOfficialLocalities(localities); })
+      .catch(error => { if (!controller.signal.aborted && !isAbort(error)) setLocalityError(message(error)); });
+    return () => controller.abort();
+  }, [institutional, showLocalityFilter]);
   const tableRef = useRef<HTMLDivElement | null>(null);
   const [page, setPage] = useState(() => {
     if (returnState) return returnState.page;
@@ -1219,6 +1250,7 @@ export function HistoryView({
           new FormData(e.currentTarget).forEach((v, k) => {
             if (v) q.set(k, String(v));
           });
+          if (!parcel && locality) q.set("locality", locality);
           setQuery(q.toString());
           setPage(1);
         }}
@@ -1227,16 +1259,23 @@ export function HistoryView({
           <>
             <label className="field">
               Localidad
-              <input
+              {institutional ? <select
                 name="locality"
-                defaultValue={new URLSearchParams(query).get("locality") ?? ""}
-              />
+                value={locality}
+                onChange={event => setLocality(event.target.value)}
+                disabled={officialLocalities === null && !locality}
+              >
+                <option value="">{officialLocalities === null && !localityError ? "Cargando localidades…" : "Todas"}</option>
+                {locality && !officialLocalities?.includes(locality) && <option value={locality}>{locality}</option>}
+                {officialLocalities?.map(item => <option value={item} key={item}>{item}</option>)}
+              </select> : <input name="locality" value={locality} onChange={event => setLocality(event.target.value)}/>}
             </label>
             <label className="field">
               Padrón
               <input
                 name="parcel"
                 inputMode="numeric"
+                onChange={event => { event.currentTarget.value = digitsOnly(event.currentTarget.value); }}
                 defaultValue={new URLSearchParams(query).get("parcel") ?? ""}
               />
             </label>
@@ -1275,6 +1314,7 @@ export function HistoryView({
           Aplicar filtros
         </button>
       </form>
+      {!parcel && localityError && <ErrorBox text={localityError} />}
       {error && <ErrorBox text={error} />}{" "}
       {busy ? (
         <p role="status">Cargando consultas…</p>

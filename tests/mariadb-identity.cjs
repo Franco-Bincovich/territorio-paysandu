@@ -4,6 +4,11 @@ require("../scripts/register-runtime-ts.cjs");
 
 const { createConsultationHttp } = require("../Backend/server/consultations/http.ts");
 const { createMariaHttp } = require("../Backend/server/mariadb/http.ts");
+const { createAdminHttp } = require("../Backend/server/admin/http.ts");
+const { AdminService } = require("../Backend/server/admin/service.ts");
+const { createInput } = require("../Backend/server/admin/contracts.ts");
+const { passwordIssues } = require("../shared/password-policy.ts");
+const { createMariaAuth, hashPassword } = require("../Backend/server/mariadb/auth.ts");
 const { MariaAuthStore } = require("../Backend/server/mariadb/store.ts");
 const { configuredLocalNotificationLots, configuredNotificationLots } = require("../Backend/server/notification-lots/http.ts");
 const { ROLES } = require("../shared/permissions.ts");
@@ -103,4 +108,104 @@ test("Institutional lots in local development require an explicit opt-in and are
   assert.equal(configuredNotificationLots({ ...env, INSTITUTIONAL_TLS: "false" }), undefined);
   assert.equal(configuredNotificationLots({ ...env, NODE_ENV: "test", NOTIFICATION_LOTS_LOCAL_QA: "true",
     INSTITUTIONAL_HOST: "127.0.0.1" }), undefined);
+});
+
+test("New administrator profiles enforce username, email and optional CI", () => {
+  const input = {
+    username: "qa_12345678901234567", role: "collaborator", firstName: "María-José",
+    lastName: "D’Angelo", email: "ACCOUNT@example.test",
+    temporalPassword: "Fresh invented phrase 29", confirmPassword: "Fresh invented phrase 29",
+  };
+  assert.equal(createInput(input).email, "account@example.test");
+  assert.equal(createInput(input).ci, null);
+  assert.equal(createInput({ ...input, ci: "01234567" }).ci, "01234567");
+  assert.throws(() => createInput({ ...input, ci: "1.234.567-8" }), { code: "CI_INVALID" });
+  assert.throws(() => createInput({ ...input, ci: "123456" }), { code: "CI_INVALID" });
+  assert.throws(() => createInput({ ...input, username: input.username + "8" }), { code: "USERNAME_INVALID" });
+  assert.throws(() => createInput({ ...input, email: "account@invalid" }), { code: "EMAIL_INVALID" });
+  assert.throws(() => createInput({ ...input, firstName: "María123" }), { code: "NAME_INVALID" });
+  assert.deepEqual(passwordIssues("Fresh invented phrase 290"), []);
+  assert.deepEqual(passwordIssues("Fresh invented phrase 2900"), ["PASSWORD_TOO_LONG"]);
+  assert.deepEqual(passwordIssues("123456789012"), ["PASSWORD_COMMON"]);
+  assert.deepEqual(passwordIssues("x".repeat(24) + "😀"), []);
+});
+
+test("Only effective role edits revoke sessions and account removal is rejected", async () => {
+  const userId = "92e097d0-85e9-4f10-af75-24f736fc73eb";
+  const actor = {
+    verified: true, userId, role: "administrator", enabled: true,
+    mustChangePassword: false, expiresAt: Date.now() + 60000,
+  };
+  let current = {
+    id: userId, username: "legacy.username.with.more.than20", role: "administrator",
+    enabled: true, revision: 1, mustChangePassword: false,
+  };
+  const revoked = [];
+  const repository = {
+    async transaction(_actor, _target, operation) {
+      return operation({
+        principal: async () => actor,
+        get: async () => current,
+        put: async next => { current = next; },
+        findUsername: async () => null,
+        activeAdministrators: async () => 1,
+        revokeSessions: async id => { revoked.push(id); },
+        audit: async () => {},
+      });
+    },
+    denied: async () => {},
+  };
+  const service = new AdminService(repository);
+  const context = { requestId: "3ff5450d-0008-45aa-918c-49a00442b621" };
+  const unchangedRole = await service.patch(actor, userId, {
+    expectedRevision: 1, firstName: "María", username: current.username, role: current.role,
+  }, context);
+  assert.equal(unchangedRole.requiresLogin, false);
+  assert.equal(unchangedRole.user.firstName, "María");
+  assert.equal(unchangedRole.user.revision, 2);
+  assert.deepEqual(revoked, []);
+  const changedRole = await service.patch(actor, userId, { expectedRevision: 2, role: "collaborator" }, context);
+  assert.equal(changedRole.requiresLogin, true);
+  assert.deepEqual(revoked, [userId]);
+  await assert.rejects(service.patch(actor, userId, { expectedRevision: 3, enabled: false }, context),
+    { code: "VALIDATION" });
+  assert.equal(current.enabled, true);
+  const remove = await createAdminHttp(service)(new Request("http://localhost/api/admin/users/" + userId, {
+    method: "DELETE",
+  }), ["admin", "users", userId], actor);
+  assert.equal(remove.status, 405);
+  assert.equal(remove.headers.get("Allow"), "PATCH");
+  assert.equal(current.revision, 3);
+});
+
+test("Legacy passwords longer than 25 characters still authenticate and can be replaced", async () => {
+  const oldPassword = "A long historical QA credential";
+  const newPassword = "Fresh invented phrase 29";
+  const user = {
+    id, username: "Legacy", role: "collaborator", enabled: true,
+    mustChangePassword: false, passwordHash: await hashPassword(oldPassword),
+  };
+  let session;
+  const store = {
+    reserveAttempt: async () => "attempt",
+    findUser: async canonical => canonical === "legacy" ? user : null,
+    async issueSession(value, expectedHash) {
+      assert.equal(expectedHash, user.passwordHash);
+      session = value;
+      return true;
+    },
+    sessionWithUser: async () => ({ user, session }),
+    async changePassword(_tokenHash, expectedHash, replacementHash) {
+      assert.equal(expectedHash, user.passwordHash);
+      user.passwordHash = replacementHash;
+      return true;
+    },
+  };
+  const auth = await createMariaAuth(store);
+  const login = await auth.login(user.username, oldPassword);
+  assert.equal(login.user.id, id);
+  await assert.rejects(auth.changePassword(login.token, oldPassword, oldPassword + "x", oldPassword + "x"),
+    { code: "PASSWORD_TOO_LONG" });
+  await auth.changePassword(login.token, oldPassword, newPassword, newPassword);
+  assert.equal((await auth.login(user.username, newPassword)).user.id, id);
 });

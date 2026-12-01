@@ -59,6 +59,8 @@ export async function mariaResponse(request: Request, segments: string[]): Promi
   } catch (error) { return observeMariaHttp(request, segments, audit, async()=>authError(error)); }
 }
 export async function dispatch(request: Request, segments: string[]) {
+  if (segments.length === 1 && segments[0] === "client-errors")
+    return (await import("./client-errors")).clientErrors(request);
   const maria = await mariaResponse(request, segments);
   if (maria) return maria;
   if (segments[0] === "admin" || segments[0] === "expedientes" ||

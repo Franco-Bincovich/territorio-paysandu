@@ -4,7 +4,7 @@ import { accountBucket, HttpError, required } from "../security";
 import { isRole } from "../../../shared/permissions";
 import { usernameKey } from "../../../shared/user-profile";
 import { auditActor, auditNoChange } from "../audit/platform";
-import { passwordIssues, passwordPolicyMessage, PASSWORD_MAX_LENGTH } from "../../../shared/password-policy";
+import { passwordIssues, passwordPolicyMessage, EXISTING_PASSWORD_MAX_LENGTH } from "../../../shared/password-policy";
 
 export type AuthUser = {
   id: string; username: string; enabled: boolean; role: string;
@@ -61,7 +61,7 @@ export async function createMariaAuth(store: AuthStore, now = Date.now) {
     identify,
     async login(username: string, password: string, priorToken?: string) {
       username = usernameKey(required(username, 100));
-      required(password, 1024);
+      required(password, EXISTING_PASSWORD_MAX_LENGTH);
       const timestamp = now();
       const attempt = await store.reserveAttempt(accountBucket(username), timestamp, 5, 15 * 60_000);
       if (!attempt)
@@ -85,7 +85,7 @@ export async function createMariaAuth(store: AuthStore, now = Date.now) {
     },
     async changePassword(token: string, currentPassword: string, password: string, confirmPassword: string) {
       const user = await identify(token, true);
-      required(currentPassword, PASSWORD_MAX_LENGTH);
+      required(currentPassword, EXISTING_PASSWORD_MAX_LENGTH);
       const [issue] = passwordIssues(password, confirmPassword, currentPassword);
       if (issue) throw new HttpError(400, issue, passwordPolicyMessage(issue));
       if (!await store.reserveAttempt(accountBucket(user.username), now(), 5, 15 * 60_000))

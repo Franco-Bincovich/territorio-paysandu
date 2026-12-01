@@ -24,13 +24,14 @@ export function accountBucket(username: string) {
 }
 export async function jsonBody(
   request: Request,
+  { maxBytes = 65536, timeoutMs = 5000 }: { maxBytes?: number; timeoutMs?: number } = {},
 ): Promise<Record<string, unknown>> {
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     throw new HttpError(415, "CONTENT_TYPE", "Se requiere JSON.");
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  const deadline=Date.now()+5000;
+  const deadline=Date.now()+timeoutMs;
   if (reader)
     for (;;) {
       let timer:ReturnType<typeof setTimeout>|undefined;
@@ -40,7 +41,7 @@ export async function jsonBody(
       ]).finally(()=>{if(timer)clearTimeout(timer);});
       if (done) break;
       size += value.byteLength;
-      if (size > 65536) {
+    if (size > maxBytes) {
         await reader.cancel();
         throw new HttpError(413, "BODY_LIMIT", "Solicitud demasiado grande.");
       }

@@ -6,6 +6,7 @@ import { mariaPool } from "./pool";
 import { isRole } from "../../../shared/permissions";
 import { usernameKey } from "../../../shared/user-profile";
 import { auditActor, confirmAuditCommit, discardStagedAudit, writeTransactionalAudit } from "../audit/platform";
+import { captureRequestError } from "../observability";
 
 type Row = Record<string, any>;
 const unavailable = () => new HttpError(503, "AUTH_UNAVAILABLE", "El acceso no está disponible temporalmente.");
@@ -31,6 +32,7 @@ export class MariaAuthStore implements AuthStore {
       return await run(c);
     } catch (error) {
       // Never expose SQL, parameter values, credentials or driver error messages.
+      captureRequestError(error);
       if (c) c.destroy();
       throw error instanceof HttpError ? error : unavailable();
     } finally {
@@ -51,6 +53,7 @@ export class MariaAuthStore implements AuthStore {
       catch (error) {
         discardStagedAudit(committing);
         if (committing) {
+          captureRequestError(error);
           throw new HttpError(503, "AUTH_COMMIT_UNCERTAIN", "No se pudo confirmar el resultado de la operación.");
         }
         try { await c.rollback(); } catch { c.destroy(); }

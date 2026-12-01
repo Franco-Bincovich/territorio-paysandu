@@ -4,6 +4,8 @@ const { inflateRawSync } = require("node:zlib");
 require("../scripts/register-runtime-ts.cjs");
 
 const { InstitutionalRepository } = require("../Backend/server/institutional/repository.ts");
+const { createInstitutionalHttp } = require("../Backend/server/institutional/http.ts");
+const { createInstitutionalExpedientesHttp } = require("../Backend/server/expedientes/institutional-http.ts");
 const { NotificationLotRepository } = require("../Backend/server/notification-lots/repository.ts");
 const { createNotificationLotsHttp } = require("../Backend/server/notification-lots/http.ts");
 const { createMariaHttp } = require("../Backend/server/mariadb/http.ts");
@@ -119,14 +121,16 @@ test("nombre cambia el orden del cruce y CI/RUT conservan su predicado", async (
       return [{ ...parcel, ...links[0] }];
     },
   }));
-  const result = await repository.searchPerson("name", " José, QA ", "2");
+  const result = await repository.searchPerson("name", " José QA ", "2");
   assert.equal(result.selectedPersonId, "2");
   assert.equal(result.results[0].padCod, "10");
   assert.match(queries[0].sql, /FROM AGM_CIU_VINCULOS v STRAIGHT_JOIN AGM_CIU_PADRONES p/);
   assert.match(queries[0].sql, /TRIM\(REGEXP_REPLACE\(UPPER\(REGEXP_REPLACE\(v.NOMBRE_CP/);
   assert.match(queries[0].sql, /ORDER BY p\.PadCod, v\.ID_PERSONA_CP, v\.ConCod LIMIT 501/);
   assert.deepEqual(queries[0].params, ["\\p{P}", "\\s+", "JOSÉ QA"]);
-  await repository.searchPerson("ci", "9.000.001-1");
+  await assert.rejects(repository.searchPerson("name", "José QA 7"), { status: 400 });
+  await assert.rejects(repository.searchPerson("ci", "9.000.001-1"), { status: 400 });
+  await repository.searchPerson("ci", "90000011");
   await repository.searchPerson("rut", "990000000001");
   for (const query of queries.slice(1)) {
     assert.doesNotMatch(query.sql, /STRAIGHT_JOIN/);
@@ -136,16 +140,53 @@ test("nombre cambia el orden del cruce y CI/RUT conservan su predicado", async (
   assert.deepEqual(queries[2].params, ["RUT", "990000000001"]);
 });
 
+test("historial ofrece todas las localidades oficiales aunque no tengan padrones elegibles", async () => {
+  const repository = new InstitutionalRepository(async read => read({
+    async query(sql) {
+      assert.match(sql, /SELECT DISTINCT TRIM\(p\.LOCALIDAD\)/);
+      assert.doesNotMatch(sql, /ESTADO_CRUCE_CATASTRO/);
+      return [{ locality: "GUICHON" }, { locality: "PAYSANDU" }];
+    },
+  }));
+  const handler = createInstitutionalHttp(repository);
+  const request = new Request("http://localhost/api/consultations/localities");
+  const response = await handler(request, ["consultations", "localities"]);
+  assert.deepEqual(await response.json(), { localities: ["GUICHON", "PAYSANDU"] });
+  await assert.rejects(handler(new Request(request.url+"?extra=1"), ["consultations", "localities"]), { status: 400 });
+});
+
+test("expedientes resuelve el código municipal con el mismo padrón y localidad del catálogo", async () => {
+  const calls = [];
+  const handler = createInstitutionalExpedientesHttp({
+    async names() { return ["Expediente_22_101_PAYSANDU_CHACRAS.docx", "Expediente_23_101_PAYSANDU.docx"]; },
+    async size() { return 1024; },
+    async read() { assert.fail("la búsqueda no debe abrir los documentos"); },
+  }, { parcels: { async searchPadCod(code) {
+    calls.push(code);
+    return code === "10" ? [{ padCod: "10", locality: "Paysandú Chacras", parcel: "101", address: "QA", source: "institutional" }] : [];
+  } } });
+  const actor = { verified: true, userId: "b38ace6f-d188-4ce8-b16c-375cbc4cb758", role: "administrator", enabled: true, expiresAt: Date.now() + 60000 };
+  const query = params => handler(new Request("http://localhost/api/expedientes?"+params), ["expedientes"], actor, true);
+  const byCode = await query("padCod=10");
+  const byFields = await query("localidad=PAYSANDU_CHACRAS&padron=101");
+  assert.equal(byCode.status, 200);
+  assert.deepEqual(await byCode.json(), await byFields.json());
+  assert.deepEqual(await (await query("padCod=15")).json(), { items: [], total: 0 });
+  assert.equal((await query("padCod=10&padron=101")).status, 400);
+  assert.equal((await query("padCod=10&padCod=15")).status, 400);
+  assert.deepEqual(calls, ["10", "15"]);
+});
+
 const lotId = "LOTE_INICIAL_47";
 const previewFields = [
   "NRO_OBJETO_NRO_PLAN", "OBSERVACIONES_TIPO_OBJETOS", "ZONA", "DENOMINACION",
-  "DOMICILIO", "ALTURA", "ESTADO_RELEVAMIENTO", "CUIT", "TIPO_DOCUMENTO",
+  "DOMICILIO", "ALTURA", "ESTADO_RELEVAMIENTO", "TIPO_DOCUMENTO",
   "DOCUMENTO", "CELULAR2", "CORREO_ELECTRONICO",
 ];
 const previewHeadings = [
   "Código municipal", "Número de padrón", "Localidad", "Denominación",
-  "Domicilio y altura", "Estado del relevamiento", "RUT",
-  "Cédula de identidad", "Celular", "Correo",
+  "Domicilio y altura", "Estado del relevamiento", "Tipo de documento",
+  "Documento", "Celular", "Correo",
 ];
 const previewMetadata = previewFields.map(name => ({ name, dataType: "varchar" }));
 
@@ -157,9 +198,9 @@ test("Lotes proyecta solo los campos solicitados y respeta el límite y los tota
   const shortRows = [
     { NRO_OBJETO_NRO_PLAN: "008", OBSERVACIONES_TIPO_OBJETOS: "123", ZONA: "PAYSANDU",
       DENOMINACION: "Predio QA", DOMICILIO: "Calle QA", ALTURA: "  ", ESTADO_RELEVAMIENTO: "Pendiente",
-      CUIT: "00123456", TIPO_DOCUMENTO: "CI", DOCUMENTO: " 00-3 ", CELULAR2: "+598099000004",
+      TIPO_DOCUMENTO: " ci ", DOCUMENTO: " 00-3 ", CELULAR2: "+598099000004",
       CORREO_ELECTRONICO: "qa@example.test", NOMBRE_IMAGEN_ACTUAL: "/sftp/no-publicar.jpg" },
-    { ALTURA: 400, DOCUMENTO: "0005" },
+    { ALTURA: 400, TIPO_DOCUMENTO: "OTRO", DOCUMENTO: "0005" },
     { DOMICILIO: "Calle Dos", ALTURA: 0, TIPO_DOCUMENTO: "RUT" },
     {},
   ];
@@ -188,9 +229,9 @@ test("Lotes proyecta solo los campos solicitados y respeta el límite y los tota
   assert.deepEqual(await repository.preview(shortLotId), {
     columns: previewHeadings, total: 4, uniqueParcels: 4, unmatched: 0,
     rows: [
-      ["008", "123", "PAYSANDU", "Predio QA", "Calle QA", "Pendiente", "00123456", "CI 00-3", "+598099000004", "qa@example.test"],
+      ["008", "123", "PAYSANDU", "Predio QA", "Calle QA", "Pendiente", "CI", "003", "+598099000004", "qa@example.test"],
       ["", "", "", "", "400", "", "", "0005", "", ""],
-      ["", "", "", "", "Calle Dos 0", "", "", "RUT", "", ""],
+      ["", "", "", "", "Calle Dos 0", "", "RUT", "", "", ""],
       ["", "", "", "", "", "", "", "", "", ""],
     ],
   });
@@ -222,7 +263,7 @@ test("solo Administración accede al listado, a la vista previa y al Excel compl
     { name: "CUIT", dataType: "decimal" },
     { name: "NOMBRE_IMAGEN_ACTUAL", dataType: "varchar" },
     { name: "NOMBRE_IMAGEN_HISTORICA", dataType: "varchar" },
-    ...previewMetadata.filter(column => column.name !== "CUIT"),
+    ...previewMetadata,
     ...Array.from({ length: 46 }, (_, i) => ({ name: `BIN_${i}`, dataType: "binary" })),
     ...Array.from({ length: 22 }, (_, i) => ({ name: `TXT_${i}`, dataType: "varchar" })),
   ];
@@ -230,10 +271,16 @@ test("solo Administración accede al listado, a la vista previa y al Excel compl
     [name, ({ date: "2026-01-02", decimal: "12.30", binary: Buffer.from("QA"), varchar: "Fixture" })[dataType]]));
   Object.assign(fullRow, {
     CUIT: "00123456",
+    AREA_PREDIO_CATASTRO: "12345678901234567890.123400",
+    TIPO_DOCUMENTO: "RUT",
+    DOCUMENTO: " 003-5 ",
     ZONA: "PAYSANDU CHACRAS",
     OBSERVACIONES_TIPO_OBJETOS: "420",
     NOMBRE_IMAGEN_ACTUAL: "/sftp/ficticio/420_1.jpg",
     NOMBRE_IMAGEN_HISTORICA: "/sftp/ficticio/1985_420.jpg",
+    TXT_0: "=1+1",
+    TXT_1: "  texto & <tal cual> \r\n siguiente _x000D_  ",
+    TXT_2: "",
     TXT_21: null,
   });
   const query = mock.fn(async (sql, params) => {
@@ -243,7 +290,10 @@ test("solo Administración accede al listado, a la vista previa y al Excel compl
     assert.match(sql, /ORDER BY BINARY COALESCE\(CAST\(v.`ZONA` AS CHAR/);
     assert.match(sql, / LIMIT \?$/);
     const [, limit] = params;
-    if (limit === 1_048_576) assert.match(sql, /CAST\(v.`FECHA_RELEVAMIENTO` AS CHAR\) AS `FECHA_RELEVAMIENTO`/);
+    if (limit === 1_048_576) {
+      assert.match(sql, /CAST\(v.`FECHA_RELEVAMIENTO` AS CHAR CHARACTER SET utf8mb4\) AS `FECHA_RELEVAMIENTO`/);
+      assert.match(sql, /CAST\(v.`AREA_PREDIO_CATASTRO` AS CHAR CHARACTER SET utf8mb4\) AS `AREA_PREDIO_CATASTRO`/);
+    }
     assert.ok(limit === 10 || limit === 1_048_576);
     return Array.from({ length: Math.min(47, limit) }, (_, index) => ({
       ...fullRow,
@@ -292,25 +342,29 @@ test("solo Administración accede al listado, a la vista previa y al Excel compl
   assert.deepEqual(preview.columns, previewHeadings);
   assert.equal(preview.rows.length, 10);
   assert.ok(preview.rows.every(row => row.length === 10));
-  assert.equal(preview.rows[0][6], "00123456");
+  assert.deepEqual(preview.rows[0].slice(6, 8), ["RUT", "0035"]);
   assert.doesNotMatch(JSON.stringify(preview), /sftp|\.jpg/);
   const xlsx = await request("administrator", `/${lotId}/export`);
   assert.equal(xlsx.status, 200);
   assert.equal(query.mock.callCount(), 6);
   const sheet = zipEntry(Buffer.from(await xlsx.arrayBuffer()), "xl/worksheets/sheet1.xml");
   assert.match(sheet, /<dimension ref="A1:CF48"/);
-  const [head, ...bodyRows] = [...sheet.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(match => match[1]);
+  const [head, ...bodyRows] = [...sheet.matchAll(/<row r="\d+">(.*?)<\/row>/gs)].map(match => match[1]);
   assert.equal(bodyRows.length, 47);
   const [body] = bodyRows;
   assert.equal([...head.matchAll(/<c r=/g)].length, 84);
   assert.equal([...body.matchAll(/<c r=/g)].length, 83);
   assert.deepEqual([...head.matchAll(/<t xml:space="preserve">(.*?)<\/t>/g)].map(match => match[1]),
-    metadata.map(({ name }) => ({ CUIT: "RUT", NOMBRE_IMAGEN_ACTUAL: "Imagen actual",
-      NOMBRE_IMAGEN_HISTORICA: "Imagen histórica" })[name] ?? name));
-  assert.match(body, /r="A2" s="2" t="n"/);
-  assert.match(body, /r="B2" s="3" t="n"><v>12\.30<\/v>/);
+    metadata.map(({ name }) => name));
+  assert.match(body, /r="A2" s="0" t="inlineStr"><is><t xml:space="preserve">2026-01-02<\/t>/);
+  assert.match(body, /r="B2" s="0" t="inlineStr"><is><t xml:space="preserve">12345678901234567890\.123400<\/t>/);
   assert.match(body, /r="C2" s="0" t="inlineStr"><is><t xml:space="preserve">00123456<\/t>/);
-  assert.match(body, /2026 · Paysandú Chacras · 420/);
-  assert.match(body, /1985 · Paysandú Chacras · 420/);
+  assert.match(body, /\/sftp\/ficticio\/420_1\.jpg/);
+  assert.match(body, /\/sftp\/ficticio\/1985_420\.jpg/);
+  assert.match(body, /> 003-5 <\/t>/);
+  assert.match(body, />=1\+1<\/t>/);
+  assert.doesNotMatch(body, /<f[\s>]/);
+  assert.match(body, />  texto &amp; &lt;tal cual&gt; _x000D_\n siguiente _x005F_x000D_  <\/t>/);
+  assert.match(body, /<t xml:space="preserve"><\/t>/);
   assert.match(body, /UUE=/);
 });

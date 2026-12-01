@@ -5,6 +5,7 @@ import { retiredAddressFields } from '../../domain/personal-address';
 import { addressLimits, authorize, checkEvidence, fingerprint, id, invalid, parseInput, type Actor, type Evidence, type Input, type Verify } from "./model";
 import { confirmAuditCommit, discardStagedAudit, writeTransactionalAudit } from "../audit/platform";
 import { consultationRevision } from './schema';
+import { captureRequestError } from '../observability';
 
 // Explicit injection only. No production pool import, route, feature flag or login changes.
 export interface Connection {
@@ -29,7 +30,7 @@ export class ConsultationRepository {
   }
   private async verification(input:Input) {
     try { const evidence=await this.verify(input); checkEvidence(input,evidence,this.now()); return evidence; }
-    catch(error){if(error instanceof HttpError)throw error;throw unavailable();}
+    catch(error){captureRequestError(error);if(error instanceof HttpError)throw error;throw unavailable();}
   }
   private async transaction<T>(operation:(c:Connection)=>Promise<T>):Promise<T> {
     for(let attempt=0;;attempt++) {
@@ -52,15 +53,17 @@ export class ConsultationRepository {
     } catch(error) {
       discardStagedAudit(committing);
       if(committing){
+        captureRequestError(error);
         c?.destroy();
         c=undefined;
         throw new HttpError(503,"CONSULTATION_COMMIT_UNCERTAIN","No se pudo confirmar el resultado de la consulta.");
       }
-      if(c)try{await c.rollback();}catch{c.destroy();throw unavailable();}
+      if(c)try{await c.rollback();}catch(rollbackError){captureRequestError(rollbackError);c.destroy();throw unavailable();}
       if(error instanceof HttpError)throw error;
       if((error as {errno?:number}).errno===1062)throw invalid("IDENTITY_CONFLICT",409);
       if([1020,1213,1205].includes((error as {errno?:number}).errno??0))throw invalid("RETRY_TRANSACTION",409);
       if((error as {sqlState?:string}).sqlState==="45000")throw invalid("VERSION_OR_ORIGIN_CONFLICT",409);
+      captureRequestError(error);
       throw unavailable();
     } finally {if(c)try{await c.release();}catch{c.destroy();}}
   }

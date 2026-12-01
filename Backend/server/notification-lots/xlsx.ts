@@ -1,7 +1,7 @@
 import { crc32, deflateRawSync } from "node:zlib";
 import type { NotificationLot } from "../../domain/notification-lots";
 import type { NotificationLotExport } from "./repository";
-import { notificationLotHeading, presentNotificationLotCell } from "./presentation";
+import { HttpError } from "../security";
 
 const spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const documentRels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -10,8 +10,9 @@ const xmlHeader = '<?xml version="1.0" encoding="UTF-8"?>';
 
 const xmlEntities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 function xmlText(value: string) {
-  return value.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "\ufffd")
-    .replace(/_x[0-9a-f]{4}_/gi, match => `_x005F_${match}`)
+  return value.replace(/_x[0-9a-f]{4}_/gi, match => `_x005F_${match.slice(1)}`)
+    .replace(/[^\u0009\u000a\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,
+      character => `_x${character.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}_`)
     .replace(/[&<>"']/g, character => xmlEntities[character]);
 }
 
@@ -73,32 +74,30 @@ function textCell(ref: string, value: string, style = 0) {
   return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
 }
 
-function numericCell(ref: string, value: string, style: number) {
-  return `<c r="${ref}" s="${style}" t="n"><v>${value}</v></c>`;
-}
-
 const styles = `<styleSheet xmlns="${spreadsheet}">
-  <numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>
   <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts>
   <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF24476E"/><bgColor indexed="64"/></patternFill></fill></fills>
   <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
+  <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
 export function notificationLotWorkbook(lot: NotificationLot, { columns, rows }: NotificationLotExport) {
-  const indexed = columns.map((column, index) => ({ ...column, letter: columnName(index), heading: notificationLotHeading(column.name) }));
-  const widths = indexed.map(column => column.heading.length);
-  const head = `<row r="1">${indexed.map(column => textCell(`${column.letter}1`, column.heading, 1)).join("")}</row>`;
+  const indexed = columns.map((column, index) => ({ name: column.name, letter: columnName(index) }));
+  const widths = indexed.map(column => column.name.length);
+  const head = `<row r="1">${indexed.map(column => textCell(`${column.letter}1`, column.name, 1)).join("")}</row>`;
   const sheetRows = rows.map((row, index) => {
     const rowNumber = index + 2;
     const cells = indexed.map((column, columnIndex) => {
-      const ref = `${column.letter}${rowNumber}`;
-      const { text, numeric } = presentNotificationLotCell(column, row);
+      const value = row[column.name];
+      if (value == null) return "";
+      const text = Buffer.isBuffer(value) ? value.toString("base64") : String(value);
+      if (text.length > 32_767) {
+        throw new HttpError(422, "NOTIFICATION_LOT_CELL_TOO_LONG", "Un dato del lote supera el máximo de caracteres por celda de Excel.");
+      }
       widths[columnIndex] = Math.max(widths[columnIndex], text.length);
-      if (!text) return "";
-      return numeric ? numericCell(ref, numeric.value, numeric.style) : textCell(ref, text);
+      return textCell(`${column.letter}${rowNumber}`, text);
     }).join("");
     return `<row r="${rowNumber}">${cells}</row>`;
   });

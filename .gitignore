@@ -26,6 +26,7 @@ Thumbs.db
 !/tests/consultation-relationship-ui.cjs
 !/tests/consultation-relationships.integration.cjs
 !/tests/data-tuning.cjs
+!/tests/error-reporting.cjs
 !/tests/mariadb-identity.cjs
 !/tests/module-access.cjs
 !/tests/parcel-type-notice.cjs

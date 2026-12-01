@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { AuditEvent } from "../admin/repository";
 import type { AdminUser } from "../admin/contracts";
-import { currentRequestId } from "../observability";
+import { captureRequestError, currentRequestId } from "../observability";
 import { HttpError } from "../security";
 import { auditUuid, isSafeObject, type ObjectRef, type Operation } from "./operation";
 
@@ -149,6 +149,7 @@ export async function auditRequest(operation: Operation | undefined, connection:
     try {
       response = await handle();
     } catch (cause) {
+      captureRequestError(cause);
       response = errorResponse(cause instanceof HttpError ? cause
         : new HttpError(503, "SERVER_ERROR", "La operación no está disponible temporalmente."));
     }
@@ -165,9 +166,10 @@ export async function auditRequest(operation: Operation | undefined, connection:
       if (!context.uncertain || !await ownAuditOnPrimary(connection, context))
         await insert(connection, context, result, await responseCode(response));
       return response;
-    } catch {
+    } catch (cause) {
+      captureRequestError(cause);
       if (response.ok) context.discardResult?.();
-      void response.body?.cancel().catch(() => {});
+      if (!context.uncertain) void response.body?.cancel().catch(() => {});
       console.error(JSON.stringify({ event: "platform_audit.unavailable", requestId, module: operation.module, action: operation.action }));
       return context.uncertain ? response : errorResponse(auditUnavailable());
     }

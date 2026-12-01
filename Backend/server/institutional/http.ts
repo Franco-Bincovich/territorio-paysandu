@@ -14,6 +14,10 @@ export function createInstitutionalHttp(repository = new InstitutionalRepository
       "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" } });
     if (request.method !== "GET")
       throw new HttpError(403, "WRITES_DISABLED", "El guardado de consultas todavía no está habilitado.");
+    if (segments.join("/") === "consultations/localities") {
+      queryKeys(url.searchParams, []);
+      return result({ localities: await repository.localities() });
+    }
     if(images && segments.join('/')==='parcel-images') {
       queryKeys(url.searchParams,['padCod']);
       const ref=await imageReference(process.env.SFTP_IMAGES_METRICS==='true',()=>repository.imageParcel(imagePadCod(url.searchParams.get('padCod'))));

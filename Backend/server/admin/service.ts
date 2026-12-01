@@ -2,11 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { requireCapability,type Principal } from '../authorization';
 import { hashPassword } from '../mariadb/auth';
 import { HttpError } from '../security';
-import { createInput,patchInput,resetInput,revisionInput,userDto,userId,type AdminUser,type ListQuery } from './contracts';
+import { createInput,patchInput,resetInput,username,userDto,userId,type AdminUser,type ListQuery } from './contracts';
 import type { AdminRepository,AdminTransaction,AuditEvent,Credential } from './repository';
 import { accessChanges, isAccessMatrix } from '../../../shared/module-access';
 import { auditNoChange } from '../audit/platform';
-const fail=(code:string,status=409,message='No se pudo completar la operación.')=>new HttpError(status,code,message);
+import { captureRequestError } from '../observability';
+const messages: Record<string, string> = {
+  USERNAME_CONFLICT: 'Ese nombre de usuario ya está en uso.',
+  EMAIL_CONFLICT: 'Ese correo electrónico ya está en uso.',
+  USER_NOT_FOUND: 'El usuario ya no está en el listado. Actualizalo antes de continuar.',
+  USER_DELETED: 'El usuario está dado de baja. Contactá al equipo responsable.',
+  VERSION_CONFLICT: 'El usuario cambió desde que abriste el formulario. Volvé a cargarlo.',
+};
+const fail=(code:string,status=409,message=messages[code]??'No se pudo completar la operación.')=>new HttpError(status,code,message);
 export type OperationContext={requestId:string};
 export class AdminService {
   private hashing=0;
@@ -20,7 +28,7 @@ export class AdminService {
     try {
       await this.repository.denied({actorId:actor?.verified?actor.userId:'unverified',targetId,action,result:'denied',at:new Date(this.now()).toISOString(),reason,requestId:context.requestId,code:error instanceof HttpError?error.code:'ADMIN_UNAVAILABLE'});
       if(error&&typeof error==='object')this.recordedRejections.add(error);
-    } catch { const unavailable=fail('ADMIN_AUDIT_UNAVAILABLE',503,'No se pudo registrar la operación administrativa.');this.recordedRejections.add(unavailable);throw unavailable; }
+    } catch (error) { captureRequestError(error);const unavailable=fail('ADMIN_AUDIT_UNAVAILABLE',503,'No se pudo registrar la operación administrativa.');this.recordedRejections.add(unavailable);throw unavailable; }
   }
   async authorize(actor:Principal,action:AuditEvent['action'],context:OperationContext,targetId:string|null=null){
     try{requireCapability(actor,'users.manage',this.now());}catch(error){
@@ -29,7 +37,7 @@ export class AdminService {
   }
   async capabilities(actor:Principal,context:OperationContext) {
     return this.run(actor,null,'list','Consulta de disponibilidad administrativa',context,async()=>({
-      users:{list:true,edit:true,delete:true,create:true,resetPassword:true},audit:true,
+      users:{list:true,edit:true,delete:false,create:true,resetPassword:true},audit:true,
       credentialDelivery:{available:true,mode:'administrator-input'},
     }));
   }
@@ -37,7 +45,7 @@ export class AdminService {
     if(this.hashing>=2)throw fail('ADMIN_BUSY',429,'Esperá un momento e intentá nuevamente.');
     this.hashing++;
     try {return {passwordHash:await this.hash(password)};}
-    catch{throw fail('ADMIN_UNAVAILABLE',503);}
+    catch(error){captureRequestError(error);throw fail('ADMIN_UNAVAILABLE',503);}
     finally{this.hashing--;}
   }
   private async run<T>(actor:Principal,target:string|null,action:AuditEvent['action'],reason:string,context:OperationContext,operation:(tx:AdminTransaction,current:Principal)=>Promise<T>):Promise<T>{
@@ -45,6 +53,7 @@ export class AdminService {
       const current=await tx.principal(actor);if(!current)throw fail('UNAUTHENTICATED',401,'Iniciá sesión para continuar.');
       requireCapability(current,'users.manage',this.now());return operation(tx,current);
     });}catch(error){
+      captureRequestError(error);
       const controlled=error instanceof HttpError?error:fail('ADMIN_UNAVAILABLE',503);
       await this.recordRejected(actor,action,context,controlled,target,reason);throw controlled;
     }
@@ -93,15 +102,25 @@ export class AdminService {
     await this.authorize(actor,'update',context,id);id=userId(id);const input=patchInput(value);
     return this.run(actor,id,'update',input.reason,context,async(tx,current)=>{
       const old=await tx.get(id);if(!old)throw fail('USER_NOT_FOUND',404);if(old.deletedAt)throw fail('USER_DELETED',409);if(old.revision!==input.expectedRevision)throw fail('VERSION_CONFLICT');
-      const next={...old,...(input.firstName!==undefined?{firstName:input.firstName}:{}),...(input.lastName!==undefined?{lastName:input.lastName}:{}),...(input.email!==undefined?{email:input.email}:{}),...(input.ci!==undefined?{ci:input.ci}:{}),...(input.username!==undefined?{username:input.username}:{}),...(input.role!==undefined?{role:input.role}:{}),...(input.enabled!==undefined?{enabled:input.enabled}:{})};
+      const next={
+        ...old,
+        firstName: input.firstName ?? old.firstName,
+        lastName: input.lastName ?? old.lastName,
+        email: input.email ?? old.email,
+        ci: input.ci === undefined ? old.ci : input.ci,
+        username: input.username === undefined || input.username === old.username ? old.username : username(input.username),
+        role: input.role ?? old.role,
+      };
       const collision=await tx.findUsername(next.username);if(collision&&collision.id!==id)throw fail('USERNAME_CONFLICT');
       const emailCollision=next.email?await tx.findEmail?.(next.email):null;if(emailCollision&&emailCollision.id!==id)throw fail('EMAIL_CONFLICT');
-      input.reason=[next.role!==old.role?'Cambio de rol':null,next.enabled!==old.enabled?(next.enabled?'Habilitación':'Deshabilitación'):null].filter(Boolean).join(' y ')||'Actualización de usuario';
+      const roleChanged=next.role!==old.role;
+      if(roleChanged)input.reason='Cambio de rol';
       if(JSON.stringify(next)===JSON.stringify(old)){await this.audit(tx,current,'update',input.reason,context,old,old);return {user:userDto(old),requiresLogin:false};}
       next.revision++;await tx.put(next);
       if(await tx.activeAdministrators()<1)throw fail('LAST_ADMIN_REQUIRED',409,'Debe permanecer al menos un Administrador activo.');
-      await tx.revokeSessions(id);await this.audit(tx,current,'update',input.reason,context,old,next);
-      return {user:userDto(next),requiresLogin:current.userId===id};
+      if(roleChanged)await tx.revokeSessions(id);
+      await this.audit(tx,current,'update',input.reason,context,old,next);
+      return {user:userDto(next),requiresLogin:roleChanged&&current.userId===id};
     });
   }
   async reset(actor:Principal,id:string,value:unknown,_key:string,context:OperationContext){
@@ -115,19 +134,6 @@ export class AdminService {
     return this.run(actor,id,'reset-password',reason,context,async(tx,current)=>{
       const old=await tx.get(id);if(!old)throw fail('USER_NOT_FOUND',404);if(old.deletedAt)throw fail('USER_DELETED',409);if(old.revision!==input.expectedRevision)throw fail('VERSION_CONFLICT');
       const next={...old,mustChangePassword:true,revision:old.revision+1};await tx.put(next);await tx.credential(id,credential);await tx.revokeSessions(id);await this.audit(tx,current,'reset-password',reason,context,old,next);
-      return {user:userDto(next),requiresLogin:current.userId===id};
-    });
-  }
-  async remove(actor:Principal,id:string,value:unknown,context:OperationContext){
-    await this.authorize(actor,'delete',context,id);id=userId(id);const input=revisionInput(value);
-    return this.run(actor,id,'delete',input.reason,context,async(tx,current)=>{
-      const old=await tx.get(id);if(!old)throw fail('USER_NOT_FOUND',404);
-      if(old.revision!==input.expectedRevision)throw fail('VERSION_CONFLICT');
-      if(old.deletedAt){await this.audit(tx,current,'delete',input.reason,context,old,old);return {user:userDto(old),requiresLogin:false};}
-      const next={...old,enabled:false,deletedAt:new Date(this.now()).toISOString(),revision:old.revision+1};
-      await tx.put(next);
-      if(await tx.activeAdministrators()<1)throw fail('LAST_ADMIN_REQUIRED',409,'Debe permanecer al menos un Administrador activo.');
-      await tx.revokeSessions(id);await this.audit(tx,current,'delete',input.reason,context,old,next);
       return {user:userDto(next),requiresLogin:current.userId===id};
     });
   }

@@ -12,15 +12,18 @@ const padCod = `CASE WHEN BINARY v.TIPO_OBJETO = 'CIU'
 const hasParcel = `(${padCod}) IS NOT NULL
   AND NULLIF(TRIM(v.ZONA), '') IS NOT NULL
   AND NULLIF(TRIM(v.OBSERVACIONES_TIPO_OBJETOS), '') IS NOT NULL`;
-const previewColumns: ReadonlyArray<{ heading: string; fields: readonly string[] }> = [
+const previewColumns: ReadonlyArray<{ heading: string; fields: readonly string[]; format?: (value: string) => string }> = [
   { heading: "Código municipal", fields: ["NRO_OBJETO_NRO_PLAN"] },
   { heading: "Número de padrón", fields: ["OBSERVACIONES_TIPO_OBJETOS"] },
   { heading: "Localidad", fields: ["ZONA"] },
   { heading: "Denominación", fields: ["DENOMINACION"] },
   { heading: "Domicilio y altura", fields: ["DOMICILIO", "ALTURA"] },
   { heading: "Estado del relevamiento", fields: ["ESTADO_RELEVAMIENTO"] },
-  { heading: "RUT", fields: ["CUIT"] },
-  { heading: "Cédula de identidad", fields: ["TIPO_DOCUMENTO", "DOCUMENTO"] },
+  { heading: "Tipo de documento", fields: ["TIPO_DOCUMENTO"], format: value => {
+    const type = value.toUpperCase();
+    return type === "CI" || type === "RUT" ? type : "";
+  } },
+  { heading: "Documento", fields: ["DOCUMENTO"], format: value => value.replace(/[^0-9]/g, "") },
   { heading: "Celular", fields: ["CELULAR2"] },
   { heading: "Correo", fields: ["CORREO_ELECTRONICO"] },
 ];
@@ -92,8 +95,10 @@ export class NotificationLotRepository {
         ORDER BY ${sourceOrder(columns)} LIMIT ?`, [id, notificationLotPreviewSize]);
       return {
         columns: previewColumns.map(column => column.heading),
-        rows: rows.map(row => previewColumns.map(column =>
-          column.fields.map(field => String(row[field] ?? "").trim()).filter(Boolean).join(" "))),
+        rows: rows.map(row => previewColumns.map(column => {
+          const text = column.fields.map(field => String(row[field] ?? "").trim()).filter(Boolean).join(" ");
+          return column.format?.(text) ?? text;
+        })),
         ...lotTotals(id, count),
       };
     });
@@ -104,9 +109,11 @@ export class NotificationLotRepository {
       const columns = await sourceColumns(reader);
       const projection = columns.map(column => {
         const name = quoteColumn(column.name);
-        return column.dataType === "date" || column.name === "CUIT"
-          ? `CAST(v.${name} AS CHAR) AS ${name}`
-          : `v.${name}`;
+        // Preserve the SQL representation before JS or Excel can coerce dates,
+        // decimals or identifiers. Binary values keep their bytes for encoding.
+        return /binary|blob/.test(column.dataType)
+          ? `v.${name}`
+          : `CAST(v.${name} AS CHAR CHARACTER SET utf8mb4) AS ${name}`;
       }).join(", ");
       const rows = await reader.query(`SELECT ${projection} ${source} WHERE ${membership}
         ORDER BY ${sourceOrder(columns)} LIMIT ?`, [id, excelRowLimit]);

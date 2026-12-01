@@ -25,7 +25,7 @@ export function createAdminHttp(service?:AdminService,writesEnabled=true):AdminH
       const audit=segments.length===2&&segments[1]==='audit',capabilities=segments.length===2&&segments[1]==='capabilities';
       const permissions=segments.length===2&&segments[1]==='permissions';
       if(!list&&!edit&&!reset&&!audit&&!capabilities&&!permissions)throw new HttpError(404,'NOT_FOUND','Ruta no encontrada.');
-      const allowed=permissions?['GET','PATCH']:audit||capabilities?['GET']:list?['GET','POST']:edit?['PATCH','DELETE']:['POST'];
+      const allowed=permissions?['GET','PATCH']:audit||capabilities?['GET']:list?['GET','POST']:edit?['PATCH']:['POST'];
       if(!allowed.includes(request.method))return Response.json({error:{code:'METHOD_NOT_ALLOWED',message:'Método no permitido.'}},{status:405,headers:{...headers,Allow:allowed.join(', ')}});
       if(!service)throw new HttpError(503,'ADMIN_UNAVAILABLE','Administración no disponible.');
       const query=new URL(request.url).searchParams;
@@ -49,7 +49,6 @@ export function createAdminHttp(service?:AdminService,writesEnabled=true):AdminH
       const body=await jsonBody(request);
       if(permissions)return Response.json(await service.updateModuleAccess(actor,body,operationContext),{headers});
       if(list){const result=await service.create(actor,body,request.headers.get('Idempotency-Key')??'',operationContext);return Response.json(result,{status:201,headers});}
-      if(edit&&request.method==='DELETE')return Response.json(await service.remove(actor,segments[2],body,operationContext),{headers});
       if(edit)return Response.json(await service.patch(actor,segments[2],body,operationContext),{headers});
       return Response.json(await service.reset(actor,segments[2],body,request.headers.get('Idempotency-Key')??'',operationContext),{status:202,headers});
     }catch(error){if(service)await service.recordRejected(actor,operation,operationContext,error,target(segments));throw error;}

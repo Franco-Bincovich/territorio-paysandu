@@ -1,4 +1,5 @@
-import {request,isInstitutionalImage,type ParcelImage,type ParcelRef} from './contracts';
+import {request,reportableFetch,responseError,isInstitutionalImage,type ParcelImage,type ParcelRef} from './contracts';
+import {reportClientFailure} from './client-error-reporting';
 export const parcelImageIdentity=(ref:Pick<ParcelRef,'padCod'|'locality'|'parcel'>)=>JSON.stringify([ref.padCod,ref.locality.normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase().replace(/[\s_]+/g,'_'),ref.parcel]);
 type Kind=ParcelImage['kind'];
 export type CachedMedia={url:string;type:string;bytes:number};
@@ -38,15 +39,18 @@ export class ParcelImageCache {
   }
   private async download(key:string):Promise<CachedMedia>{
     const signal=this.controller.signal;
-    const response=await fetch(key,{credentials:'same-origin',cache:'no-store',signal});
+    const response=await reportableFetch(key,{credentials:'same-origin',cache:'no-store',signal});
     if(response.status===401){window.dispatchEvent(new Event('territory-session-expired'));throw Error('La sesi\u00f3n ha vencido.');}
-    if(!response.ok){const body=await response.json().catch(()=>null);throw Error(body?.error?.message??'La imagen no est\u00e1 disponible.');}
+    if(!response.ok)throw await responseError(response,'La imagen no est\u00e1 disponible.',{signal});
     const type=response.headers.get('content-type')?.split(';')[0];
-    if(!['image/jpeg','image/png','image/webp','application/pdf'].includes(type??''))throw Error('El archivo no puede visualizarse.');
-    const blob=await response.blob(),length=response.headers.get('content-length');
-    if(!blob.size)throw Error('El archivo de imagen est\u00e1 vac\u00edo.');
-    if(blob.size>20*1024*1024)throw Error('El archivo supera el tama\u00f1o permitido.');
-    if(length!==null&&Number(length)!==blob.size)throw Error('La descarga de la imagen est\u00e1 incompleta.');
+    if(!['image/jpeg','image/png','image/webp','application/pdf'].includes(type??''))throw reportClientFailure('image','El archivo no puede visualizarse.');
+    const blob=await response.blob().catch(error=>{
+      if(signal.aborted)throw error;
+      throw reportClientFailure('image','La descarga de la imagen est\u00e1 incompleta.');
+    }),length=response.headers.get('content-length');
+    if(!blob.size)throw reportClientFailure('image','El archivo de imagen est\u00e1 vac\u00edo.');
+    if(blob.size>20*1024*1024)throw reportClientFailure('image','El archivo supera el tama\u00f1o permitido.');
+    if(length!==null&&Number(length)!==blob.size)throw reportClientFailure('image','La descarga de la imagen est\u00e1 incompleta.');
     if(signal.aborted)throw new DOMException('Aborted','AbortError');
     const url=URL.createObjectURL(blob);
     try{
@@ -55,7 +59,7 @@ export class ParcelImageCache {
         await new Promise<void>((resolve,reject)=>{
           const abort=()=>{img.src='';reject(new DOMException('Aborted','AbortError'));};
           signal.addEventListener('abort',abort,{once:true});
-          img.decode().then(()=>{signal.removeEventListener('abort',abort);resolve();},()=>{signal.removeEventListener('abort',abort);reject(Error('No se pudo visualizar la imagen.'));});
+          img.decode().then(()=>{signal.removeEventListener('abort',abort);resolve();},()=>{signal.removeEventListener('abort',abort);if(!signal.aborted)reject(reportClientFailure('image','No se pudo visualizar la imagen.'));});
         });
       }
       if(signal.aborted)throw new DOMException('Aborted','AbortError');

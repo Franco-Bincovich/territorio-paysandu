@@ -47,6 +47,7 @@ export function auditOperation(request: Request, segments: string[], route: Rout
     case "/api/parcel-images": return { module, action: "list", object: parcel };
     case "/api/parcel-image/{kind}": return { module, action: "download", object: parcel };
     case "/api/consultations/capabilities": return { module, action: "read_capabilities" };
+    case "/api/consultations/localities": return { module, action: "list_localities" };
     case "/api/consultations": return request.method === "POST"
       ? { module, action: "create", transactional: true } : { module, action: "list", object: parcel };
     case "/api/consultations/{id}": return {
@@ -62,7 +63,7 @@ export function auditOperation(request: Request, segments: string[], route: Rout
     case "/api/parcels/{padCod}/expedientes": return {
       module: "expedientes", action: "list_by_parcel", object: digits.test(id) ? { type: "parcel", id } : undefined,
     };
-    case "/api/expedientes": return { module, action: "list" };
+    case "/api/expedientes": return { module, action: query.has("padCod") ? "list_by_municipal_code" : "list", object: parcel };
     case "/api/expedientes/generar": return { module, action: "generate" };
     case "/api/expedientes/{id}/descarga": return { module, action: "download_word" };
     case "/api/expedientes/{id}/contenido": return { module, action: "view_pdf" };

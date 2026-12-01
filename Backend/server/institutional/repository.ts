@@ -3,6 +3,7 @@ import type { SurveyInformation, InstitutionalRef, PersonCandidate, PersonSearch
 import { HttpError } from "../security";
 import { institutionalRead, type InstitutionalRead, type Reader } from "./pool";
 import { mapInstitutionalParcel, parcelRef, text } from "./mapping";
+import { municipalCode, nameSearchInput } from "../../../shared/search-input";
 
 const columns = `p.PadCod, p.PADRON, p.LOCALIDAD, p.DEPARTAMENTO, p.PadTipo, p.PadEstado,
  p.PadPH, p.DOMICILIO_INMUEBLE, p.PadAreaTot, p.PadSupEdif, p.AREA_PREDIO_CATASTRO,
@@ -29,13 +30,14 @@ export function personPredicate(kind: string, value: string) {
       params: ["\\p{P}", "\\s+", normalized] };
   }
   if (!["ci", "rut"].includes(kind)) throw validation();
-  const document = value.replace(/[.\s-]/g, "");
-  if (!(kind === "ci" ? /^\d{7,8}$/ : /^\d{12}$/).test(document)) throw validation();
-  return { sql: "v.TIPO_DOCUMENTO = ? AND v.DOCUMENTO_NORMALIZADO = ?", params: [kind.toUpperCase(), document] };
+  if (!(kind === "ci" ? /^\d{7,8}$/ : /^\d{12}$/).test(value))
+    throw new HttpError(400, "VALIDATION", kind === "ci" ? "Ingresá una cédula de 7 u 8 dígitos." : "Ingresá un RUT de 12 dígitos.");
+  return { sql: "v.TIPO_DOCUMENTO = ? AND v.DOCUMENTO_NORMALIZADO = ?", params: [kind.toUpperCase(), value] };
 }
 export function normalizePersonName(value: string) {
-  const normalized = value.normalize("NFKC").replace(/\p{P}/gu, " ").trim().replace(/\s+/gu, " ").toUpperCase();
-  if (value.length > 200 || normalized.length < 2 || !/[\p{L}\p{N}]/u.test(normalized) || /[\x00-\x1f]/.test(normalized)) throw validation();
+  const normalized = value.normalize("NFKC").trim().replace(/ +/g, " ").toUpperCase();
+  if (value.length > 200 || normalized.length < 2 || !/\p{L}/u.test(normalized) || nameSearchInput(value) !== value)
+    throw new HttpError(400, "VALIDATION", "Ingresá el nombre completo usando letras y espacios.");
   return normalized;
 }
 function bounded<T>(rows: T[], max: number) { if (rows.length > max) throw limit(); return rows; }
@@ -50,6 +52,13 @@ export class InstitutionalRepository {
     });
   }
   constructor(private read: InstitutionalRead = institutionalRead) {}
+  async localities() {
+    return this.read(async r => {
+      const rows = await r.query(`SELECT DISTINCT TRIM(p.LOCALIDAD) AS locality FROM AGM_CIU_PADRONES p
+        WHERE NULLIF(TRIM(p.LOCALIDAD), '') IS NOT NULL ORDER BY locality`);
+      return rows.map(row => String(row.locality));
+    });
+  }
   async searchParcel(locality: string, parcel: string) {
     const params = [normalizeLocality(locality), parcelNumber(parcel)];
     return this.read(async r => bounded(await r.query(`SELECT p.PadCod, p.PADRON, p.LOCALIDAD, p.DOMICILIO_INMUEBLE
@@ -57,11 +66,10 @@ export class InstitutionalRepository {
       WHERE ${eligibleParcelSql} AND p.LOCALIDAD = ? AND p.PADRON = ? ORDER BY p.PadCod LIMIT 51`, params), 50).map(parcelRef));
   }
   async searchPadCod(value: string) {
-    const normalized = value.replace(/^0+/, "");
-    if (!/^[1-9]\d{0,9}$/.test(normalized) || Number(normalized) > 2147483647)
-      throw new HttpError(400, "VALIDATION", "Ingresá un PadCod entre 1 y 2147483647.");
+    const code = municipalCode(value);
+    if (code === null) throw new HttpError(400, "VALIDATION", "Ingresá un código municipal entre 1 y 2147483647.");
     return this.read(async r => (await r.query(`SELECT p.PadCod, p.PADRON, p.LOCALIDAD, p.DOMICILIO_INMUEBLE
-      FROM AGM_CIU_PADRONES p WHERE p.PadCod = ? AND ${eligibleParcelSql}`, [Number(normalized)])).map(parcelRef));
+      FROM AGM_CIU_PADRONES p WHERE p.PadCod = ? AND ${eligibleParcelSql}`, [code])).map(parcelRef));
   }
   async searchPerson(kind: string, value: string, selectedPersonId?: string): Promise<PersonSearchResult> {
     const predicate = personPredicate(kind, value);

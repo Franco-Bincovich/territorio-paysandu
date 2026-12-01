@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, realpath, open, opendir } from 'node:fs/promises';
 import type { ImageReader } from '../image-reader';
 import { HttpError } from '../security';
+import { captureRequestError } from '../observability';
 import { parseExpedienteName } from '../../../shared/expedientes';
 
 export const MAX_DOCX_BYTES = 20 * 1024 * 1024;
@@ -23,6 +24,7 @@ export interface InstitutionalStorage {
 function cancelled(signal: AbortSignal) { if (signal.aborted) throw docError('EXPEDIENTES_CANCELLED', 499); }
 function validName(name: string) { if (!parseExpedienteName(name)) throw docError('VALIDATION', 400); }
 function sanitize(error: unknown, directory = false): never {
+  captureRequestError(error);
   if (error instanceof HttpError && !error.code.startsWith('IMAGE_')) throw error;
   const code = (error as { code?: string })?.code;
   if (['ENOENT', 'ENOTDIR', 'IMAGE_NOT_FOUND', 'IMAGE_CONFIG'].includes(code ?? ''))

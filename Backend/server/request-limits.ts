@@ -66,7 +66,7 @@ export class RedisQuotaStore implements QuotaStore {
 }
 const rule=(key:string,capacity:number,period=60000,cost=1):Rule=>({key,capacity,period,cost});
 export class RequestLimits {
-  private activeAuth=0;private activeApi=0;
+  private activeAuth=0;private activeApi=0;private activeClientErrors=0;
   private logoutQuota=new MemoryQuotaStore();
   private imageAdmission?:ImageAdmission;
   constructor(private store:QuotaStore,private env:NodeJS.ProcessEnv=process.env){
@@ -86,6 +86,15 @@ export class RequestLimits {
   private async take(rules:Rule[]){const retry=await this.store.consume(rules);if(retry)throw new LimitError(retry);}
   async enter(request:Request,segments:string[]){
     const path=segments.join('/');
+    if(path==='client-errors'){
+      if(this.activeClientErrors>=2)throw new LimitError(2);
+      const source=this.source(request);
+      this.activeClientErrors++;
+      try { await this.take([rule('client-errors:global',60),rule('client-errors:source:'+source,20)]); }
+      catch(error){this.activeClientErrors--;throw error;}
+      let released=false;
+      return ()=>{if(!released){released=true;this.activeClientErrors--;}};
+    }
     // Logout must remain available if the quota coordinator is unavailable.
     const adminPassword=segments[0]==='admin'&&segments[1]==='users'&&request.method==='POST'&&
       (segments.length===2||segments.length===4&&segments[3]==='reset-password');
