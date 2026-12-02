@@ -31,6 +31,7 @@ Thumbs.db
 !/tests/module-access.cjs
 !/tests/parcel-type-notice.cjs
 !/tests/platform-audit*.cjs
+!/tests/survey-images.cjs
 !/tests/fixtures/
 /tests/fixtures/*
 !/tests/fixtures/consultations-7.1-baseline.sql

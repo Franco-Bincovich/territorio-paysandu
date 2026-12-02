@@ -54,27 +54,32 @@ export function localityToken(value:string) {
   const slug=value.normalize('NFD').replace(/\p{M}/gu,'').trim().toUpperCase().replace(/[\s_]+/g,'_');
   if(!/^[A-Z0-9]+(?:_[A-Z0-9]+)*$/.test(slug))throw imageError('IMAGE_AMBIGUOUS',409);return slug;
 }
+function exactSurveyFilename(parcel:string,locality:string) {
+  if(locality==='PAYSANDU_CHACRAS')return `parcela_${parcel}_PAYSANDU CHACRAS.png`;
+}
 /** Approved exact remote names only; no case aliases or directory discovery. */
 export function surveyFilenames(ref:ParcelImageRef){
   imagePadCod(ref.padCod);if(!/^\d{1,30}$/.test(ref.parcel))throw imageError('IMAGE_AMBIGUOUS',409);
   const token=localityToken(ref.locality);
+  const exact=exactSurveyFilename(ref.parcel,token);
+  if(exact)return [exact];
   const names=[...new Set([`parcela_${ref.parcel}_${token.replaceAll('_',' ')}.png`,`parcela_${ref.parcel}_${token}.png`])];
   if(names.some(name=>name.length>255))throw imageError('IMAGE_AMBIGUOUS',409);return names;
 }
-/** Exact parcela_PADRON_LOCALIDAD.png contract. ASCII remote locality separators
- * may be spaces or underscores. Ambiguous normalized aliases fail closed.
- */
+/** Chacras uses its exact institutional filename. Other localities can have separator aliases. */
 export function selectSurvey(names:string[],ref:ParcelImageRef,extensions:readonly string[]) {
   imagePadCod(ref.padCod);if(!/^\d{1,30}$/.test(ref.parcel))throw imageError('IMAGE_AMBIGUOUS',409);
   const locality=localityToken(ref.locality);
-  const matches=names.flatMap(filename=>{
-    if(filename.length>255)return [];
+  const exact=exactSurveyFilename(ref.parcel,locality);
+  const matches=names.filter(filename=>{
+    if(filename.length>255||!extensions.includes('png'))return false;
+    if(exact)return filename===exact;
     const match=/^parcela_(\d{1,30})_([A-Za-z0-9]+(?:[ _]+[A-Za-z0-9]+)*)\.png$/i.exec(filename);
-    return match&&match[1]===ref.parcel&&localityToken(match[2])===locality&&extensions.includes('png')?[{filename,extension:'png'}]:[];
+    return match&&match[1]===ref.parcel&&localityToken(match[2])===locality;
   });
   if(!matches.length)throw imageError('IMAGE_NOT_FOUND',404);
   if(matches.length!==1)throw imageError('IMAGE_AMBIGUOUS',409);
-  return matches[0];
+  return {filename:matches[0],extension:'png'};
 }
 /** Exact locality/parcel contract. ANTES is a delimited token, not a substring.
  * Year is read from the filename, not asserted as an independently verified date.

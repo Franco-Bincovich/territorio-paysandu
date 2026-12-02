@@ -95,6 +95,11 @@ existente comprueba el proceso, no disponibilidad de imágenes ni permisos del d
 
 ## Seguridad y límites operativos
 
+Las imágenes de relevamiento llevan el número de padrón en el nombre. Por ejemplo,
+para el padrón 5901 de Paysandú Chacras se lee `parcela_5901_PAYSANDU CHACRAS.png`,
+con un espacio entre las dos palabras de la localidad. Para el padrón 5901 de
+Paysandú se lee `parcela_5901_PAYSANDU.png`.
+
 Se usan nombres derivados de PadCod autorizado, padrón y localidad, PNG según el
 contrato actual, `lstat`/canonicalización, `O_NOFOLLOW`, descriptor verificado, límites
 de bytes, lectura por bloques y cierre en `finally`. Se rechazan symlinks, dispositivos
