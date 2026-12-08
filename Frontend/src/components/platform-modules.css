@@ -86,3 +86,28 @@
 @media (max-width: 900px) { .expedientes-search { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 550px) { .expedientes-search { grid-template-columns: minmax(0, 1fr); } }
 .expedientes-view .expedientes-table :is(th, td) { font-size: 14px; line-height: 1.5; }
+
+.domiciles-view { min-width: 0; }
+.domiciles-view > .panel-head > div { min-width: 0; }
+.domiciles-view .panel-head h2 { margin: 0; }
+.domiciles-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 20px; }
+.domiciles-summary > div { display: grid; min-width: 88px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); text-align: center; }
+.domiciles-summary strong { font-size: 18px; }
+.domiciles-summary span { color: var(--muted); font-size: 12px; }
+.domiciles-filter { display: flex; width: min(360px, 100%); align-items: center; gap: 12px; margin-bottom: 20px; font-weight: 650; }
+.domiciles-filter select { min-width: 0; flex: 1; }
+.domicile-group { margin-block: 22px; }
+.domicile-group-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.domicile-group-heading h3 { margin: 0; font-size: 16px; }
+.domicile-group-heading > span { padding: 2px 8px; border-radius: 99px; background: var(--wash); color: var(--ink); font-size: 12px; }
+.domicile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 12px; }
+.domicile-card { min-width: 0; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--paper); }
+.domicile-card-top { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+.domicile-source { display: inline-flex; padding: 4px 9px; border-radius: 8px; background: var(--wash); color: var(--ink); font-size: 12px; font-weight: 700; }
+.domicile-catastro { background: #e9f5ec; }
+.domicile-persona_vinculada { background: #f0ecfb; }
+.domicile-person { margin: 12px 0 0; font-weight: 700; }
+.domicile-relationship { margin: 2px 0 0; }
+.domicile-address { margin: 12px 0 4px; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.domiciles-note { margin: 20px 0 0; padding: 12px 14px; border-left: 3px solid var(--focus); border-radius: 6px; background: var(--wash); color: var(--muted); font-size: 13px; }
+@media (max-width: 550px) { .domiciles-filter { width: 100%; align-items: stretch; flex-direction: column; gap: 6px; } }

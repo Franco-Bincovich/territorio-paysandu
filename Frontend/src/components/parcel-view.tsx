@@ -1,17 +1,20 @@
 "use client";
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { HistoryView, type HistoryReturnState } from "./territory-app";
-import { isInstitutionalImage, type Parcel, type ParcelImage } from "./contracts";
+import { isInstitutionalImage, request, type Parcel, type ParcelImage } from "./contracts";
+import type { InstitutionalDomicile } from "@backend/domain/institutional";
+import { DomicilesView } from "./domiciles-view";
 import { SurveyCard } from "./survey-card";
 import { InstitutionalPeople } from "./institutional-people";
 import { parcelTypeWithNotice } from "./parcel-classification";
 import {parcelImageIdentity,type ParcelImageCache} from './parcel-image-cache';
 import { useSftpCatalogue,useSftpMedia,useParcelImageCache } from './use-sftp-images';
-export type ParcelTab = "record" | "images" | "contacts" | "consultations";
+export type ParcelTab = "record" | "images" | "contacts" | "domiciles" | "consultations";
 const parcelTabs: { key: ParcelTab; label: string }[] = [
   { key: "record", label: "Datos catastrales" },
   { key: "images", label: "Imágenes" },
   { key: "contacts", label: "Contactos" },
+  { key: "domiciles", label: "Domicilios" },
   { key: "consultations", label: "Consultas" },
 ];
 export function ParcelView({
@@ -43,8 +46,32 @@ export function ParcelView({
 }) {
   const imageCache=useParcelImageCache(parcelImageIdentity(parcel),selectedImageCache);
   const [selectedTab, setTab] = useState<ParcelTab>(initialTab);
-  const visibleTabs = consultationAccess ? parcelTabs : parcelTabs.filter(item => item.key !== "consultations");
-  const tab = !consultationAccess && selectedTab === "consultations" ? "record" : selectedTab;
+  const visibleTabs = parcelTabs.filter(item => (item.key !== "consultations" || consultationAccess) &&
+    (item.key !== "domiciles" || (parcel.source === "institutional" && !!parcel.padCod)));
+  const tab = visibleTabs.some(item => item.key === selectedTab) ? selectedTab : "record";
+  const [domiciles, setDomiciles] = useState<InstitutionalDomicile[] | null>(null);
+  const [domicilesLoading, setDomicilesLoading] = useState(false);
+  const [domicilesError, setDomicilesError] = useState("");
+  const [domicilesRetry, setDomicilesRetry] = useState(0);
+  useEffect(() => {
+    if (tab !== "domiciles" || parcel.source !== "institutional" || !parcel.padCod) return;
+    const controller = new AbortController();
+    setDomicilesLoading(true);
+    setDomicilesError("");
+    request<{ domiciles: InstitutionalDomicile[] }>(
+      `/api/parcels/${encodeURIComponent(parcel.locality)}/${encodeURIComponent(parcel.parcel)}/domiciles?padCod=${encodeURIComponent(parcel.padCod)}`,
+      { signal: controller.signal },
+    ).then(({ domiciles: rows }) => {
+      if (!controller.signal.aborted) setDomiciles(rows);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setDomiciles(null);
+      setDomicilesError(error instanceof Error ? error.message : "No se pudieron cargar los domicilios.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setDomicilesLoading(false);
+    });
+    return () => controller.abort();
+  }, [tab, parcel.source, parcel.padCod, parcel.locality, parcel.parcel, domicilesRetry]);
   const parcelType = parcelTypeWithNotice(parcel.padPh);
   const recordContact = Object.entries(parcel.fields ?? {}).filter(([label]) =>
     /^(Titular|Documento|Teléfono|Correo|Vínculo)/.test(label),
@@ -232,6 +259,13 @@ export function ParcelView({
                 </p>
               </section>
             )}
+            {tab === "domiciles" && parcel.padCod && <DomicilesView
+              padCod={parcel.padCod}
+              domiciles={domiciles}
+              loading={domicilesLoading}
+              error={domicilesError}
+              onRetry={() => setDomicilesRetry(value => value + 1)}
+            />}
             {tab === "consultations" && (
               <div>
                 {consultationsLoading ? (

@@ -1,4 +1,4 @@
-import type { InstitutionalParcel, InstitutionalPerson, InstitutionalRef, SurveyInformation } from "@backend/domain/institutional";
+import type { InstitutionalDomicile, InstitutionalParcel, InstitutionalPerson, InstitutionalRef, SurveyInformation } from "@backend/domain/institutional";
 import type { NotificationLotCapabilities } from "@backend/domain/notification-lots";
 import type { Role } from "../../../shared/permissions";
 import type { ModuleAccess } from "../../../shared/module-access";
@@ -52,6 +52,7 @@ export type Parcel = ParcelRef & {
   readOnly?: boolean;
   consultationsRead?: boolean;
   institutionalPeople?: InstitutionalPerson[];
+  domiciles?: InstitutionalDomicile[];
 };
 export type Consultation = {
   padCod?: string;

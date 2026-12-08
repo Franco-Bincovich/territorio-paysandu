@@ -49,6 +49,13 @@ export function createInstitutionalHttp(repository = new InstitutionalRepository
       if (parcel.padCod) auditObject({ type: "parcel", id: parcel.padCod });
       return result(images?{...parcel,images:images.placeholders(parcel.padCod)}:parcel);
     }
+    if (segments[0] === "parcels" && segments.length === 4 && segments[3] === "domiciles") {
+      queryKeys(url.searchParams, ["padCod"]);
+      const padCod = required(url.searchParams.get("padCod"), 30);
+      const domiciles = await repository.getDomiciles(segments[1], segments[2], padCod);
+      auditObject({ type: "parcel", id: padCod });
+      return result({ domiciles });
+    }
     if (segments[0] === "parcel-image")
       throw new HttpError(404, "IMAGE_PROVIDER_DISABLED", "Las imágenes todavía no están conectadas.");
     return null;

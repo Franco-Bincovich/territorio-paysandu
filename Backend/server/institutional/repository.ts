@@ -1,5 +1,5 @@
 import { eligibleParcelSql } from './eligibility';
-import type { SurveyInformation, InstitutionalRef, PersonCandidate, PersonSearchResult } from "../../domain/institutional";
+import type { SurveyInformation, InstitutionalRef, PersonCandidate, PersonSearchResult, InstitutionalDomicile } from "../../domain/institutional";
 import { HttpError } from "../security";
 import { institutionalRead, type InstitutionalRead, type Reader } from "./pool";
 import { mapInstitutionalParcel, parcelRef, text } from "./mapping";
@@ -157,6 +157,35 @@ export class InstitutionalRepository {
       FROM AGM_CIU_CONTACTOS WHERE ID_PERSONA_CP IN (${ids.map(() => "?").join(",")})
       ORDER BY ID_PERSONA_CP, TIPO_MEDIO, ID_CONTACTO LIMIT 10001`, ids), 10000) : [];
     return { ...mapInstitutionalParcel(parcel, links, media), survey };
+  }
+  async getDomiciles(locality: string, parcel: string, padCod: string): Promise<InstitutionalDomicile[]> {
+    const code = identifier(padCod);
+    const localityKey = normalizeLocality(locality);
+    const parcelKey = parcelNumber(parcel);
+    return this.read(async r => {
+      const matches = await r.query(`SELECT p.PadCod, p.PADRON, p.LOCALIDAD
+        FROM AGM_CIU_PADRONES p WHERE p.PadCod = ? AND ${eligibleParcelSql} LIMIT 2`, [code]);
+      if (!matches.length) throw new HttpError(404, "NOT_FOUND", "Padrón no encontrado.");
+      if (matches.length > 1 || normalizeLocality(String(matches[0].LOCALIDAD)) !== localityKey || String(matches[0].PADRON) !== parcelKey)
+        throw new HttpError(404, "NOT_FOUND", "Padrón no encontrado.");
+      const rows = bounded(await r.query(`SELECT PADCOD, NUMERO_PADRON, TIPO_REGISTRO, FUENTE_DATOS,
+        ORIGEN_REGISTRO, NOMBRE_PERSONA, TIPO_VINCULO, DOMICILIO_COMPLETO, CALLE, NUMERO,
+        LOCALIDAD_DOMICILIO, DEPARTAMENTO
+        FROM TRABAJO_DATOS.V_AGM_CIU_PADRON_DOMICILIOS
+        WHERE PADCOD = ?
+        ORDER BY TIPO_REGISTRO, ORIGEN_REGISTRO, NOMBRE_PERSONA, DOMICILIO_COMPLETO, CALLE, NUMERO LIMIT 1001`, [code]), 1000);
+      return rows.map(row => {
+        const get = (field: string) => row[field] === null || row[field] === undefined ? null : String(row[field]);
+        const street = get("CALLE"), number = get("NUMERO");
+        const address = get("DOMICILIO_COMPLETO") ?? ([street, number].filter(Boolean).join(", ") || null);
+        return {
+          padCod: String(row.PADCOD), parcel: String(row.NUMERO_PADRON ?? parcelKey),
+          type: String(row.TIPO_REGISTRO ?? "OTRO"), source: get("FUENTE_DATOS"), origin: get("ORIGEN_REGISTRO"),
+          personName: get("NOMBRE_PERSONA"), relationship: get("TIPO_VINCULO"), address,
+          street, number, locality: get("LOCALIDAD_DOMICILIO"), department: get("DEPARTAMENTO"),
+        };
+      });
+    });
   }
 }
 

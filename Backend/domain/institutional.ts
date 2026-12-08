@@ -28,6 +28,23 @@ export type InstitutionalParcel = InstitutionalRef & {
   readOnly: true; synthetic: false;
 };
 
+/** Read-only address record projected from the institutional domicile view.
+ * Deliberately excludes personal documents and internal source identifiers. */
+export type InstitutionalDomicile = {
+  padCod: string;
+  parcel: string;
+  type: string;
+  source: string | null;
+  origin: string | null;
+  personName: string | null;
+  relationship: string | null;
+  address: string | null;
+  street: string | null;
+  number: string | null;
+  locality: string | null;
+  department: string | null;
+};
+
 export type SurveyInformation =
   | { status: "available"; date: string | null; detectedArea: string | null; difference: string | null; state: string | null }
   | { status: "absent" | "unavailable" };
