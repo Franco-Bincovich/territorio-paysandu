@@ -17,7 +17,7 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
     # Only a same-host HTTPS reverse proxy should expose the application.
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3193:3000"
     read_only: true
     # Initial conservative envelope; tune only after isolated measurement.
     cpus: 1.0
