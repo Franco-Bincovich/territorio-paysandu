@@ -4,10 +4,10 @@ Esta guía reemplaza los contratos documentales preliminares de las fases anteri
 
 ## Acceso y configuración
 
-La carpeta institucional es `/Satelitales/EXPEDIENTES_GENERADOS2`, hermana de las carpetas de imágenes. Infraestructura debe crearla y publicar los DOCX; la aplicación nunca crea esa carpeta ni escribe en ella. Su ausencia devuelve un error controlado al consultar expedientes y no impide iniciar los demás módulos.
+La carpeta institucional es `/Satelitales/EXPEDIENTES_GENERADOS3`, hermana de las carpetas de imágenes. Infraestructura debe crearla y publicar los DOCX; la aplicación nunca crea esa carpeta ni escribe en ella. Su ausencia devuelve un error controlado al consultar expedientes y no impide iniciar los demás módulos.
 
 - `EXPEDIENTES_PROVIDER=filesystem`: directorio montado de solo lectura; `EXPEDIENTES_DIRECTORY` indica la ruta dentro del contenedor. Overlay opcional `compose.expedientes.yaml`: monta `EXPEDIENTES_HOST_DIRECTORY` en `/data/expedientes`, sin crear el directorio origen. No aplicar el overlay antes de que exista.
-- `EXPEDIENTES_PROVIDER=sftp`: requiere `IMAGE_PROVIDER=sftp`; reutiliza el lector, usuario `sftp-lectura`, credenciales y verificación independiente de host key `SFTP_IMAGES_*` existentes. Si el entorno fija una ruta explícita, actualizarla a `EXPEDIENTES_DIRECTORY=/Satelitales/EXPEDIENTES_GENERADOS2`.
+- `EXPEDIENTES_PROVIDER=sftp`: requiere `IMAGE_PROVIDER=sftp`; reutiliza el lector, usuario `sftp-lectura`, credenciales y verificación independiente de host key `SFTP_IMAGES_*` existentes. Si el entorno fija una ruta explícita, actualizarla a `EXPEDIENTES_DIRECTORY=/Satelitales/EXPEDIENTES_GENERADOS3`.
 - Si no se especifica proveedor documental, se utiliza `IMAGE_PROVIDER`. No hay fallback entre proveedores ni credenciales embebidas.
 
 El archivo `runtime.env.example` es una plantilla. No contiene la configuración definitiva ni debe sustituir automáticamente el `.env` institucional. Revisar permisos de lectura y traversal de directorios con el usuario de servicio, y permisos readonly del montaje/CIFS/SFTP existentes.

@@ -103,7 +103,7 @@ export function configuredInstitutionalExpedientesHttp(env: NodeJS.ProcessEnv = 
     if (!moduleAccess) requireCapability(actor, 'expedientes.read');
     if (!handler) {
       const provider = env.EXPEDIENTES_PROVIDER ?? env.IMAGE_PROVIDER;
-      const directory = env.EXPEDIENTES_DIRECTORY ?? '/Satelitales/EXPEDIENTES_GENERADOS2';
+      const directory = env.EXPEDIENTES_DIRECTORY ?? '/Satelitales/EXPEDIENTES_GENERADOS3';
       let storage: InstitutionalStorage;
       if (provider === 'filesystem') storage = new InstitutionalFilesystemStorage(directory);
       else if (provider === 'sftp' && env.IMAGE_PROVIDER === 'sftp') storage = new InstitutionalSftpStorage(imageServices().reader, directory);
